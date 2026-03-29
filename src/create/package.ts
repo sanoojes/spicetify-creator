@@ -79,6 +79,7 @@ export function createPackageJSON(options: Options): PackageJSON {
       dev: "spicetify-creator dev",
       build: "spicetify-creator build",
       "update-types": "spicetify-creator update-types",
+      "clean-spice": "spicetify-creator clean-spicetify --all",
     },
     dependencies: {},
     devDependencies: {

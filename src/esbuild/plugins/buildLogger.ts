@@ -1,6 +1,7 @@
 import type { Plugin } from "esbuild";
 import { CHECK } from "@/constants";
 import { formatBuildSummary } from "@/esbuild/format";
+import { getFormattedErrors } from "./buildErrorReporter";
 import { pc } from "@/utils/common";
 import { logger } from "@/utils/logger";
 import type { BuildCache } from "@/esbuild";
@@ -25,21 +26,26 @@ export const buildLogger = ({ cache }: LoggerOptions): Plugin => ({
       }
     });
 
-    build.onEnd((result) => {
+    build.onEnd(async (result) => {
       if (result.errors.length > 0) {
-        logger.info(pc.red("build failed."));
+        const formattedErrors = await getFormattedErrors(result.errors);
+        logger.error(pc.red("Build failed.\n") + formattedErrors);
         return;
       }
 
-      const moduleCount = result.metafile ? Object.keys(result.metafile.inputs).length : 0;
-
-      logger.info(`${CHECK} ${moduleCount} modules transformed.`);
-
-      if (result.metafile) {
-        const details = formatBuildSummary(cache.files);
-        logger.info(details);
+      let moduleCount = 0;
+      try {
+        if (result.metafile) {
+          const outputs = result.metafile.outputs;
+          moduleCount = Object.keys(result.metafile.inputs).length;
+          const details = formatBuildSummary(cache.files);
+          logger.info(details);
+        }
+      } catch {
+        // metafile may be invalid on certain errors
       }
 
+      logger.info(`${CHECK} ${moduleCount} modules transformed.`);
       logger.info(pc.green(`${CHECK} built in ${getTime(buildStartTime)}.`));
 
       isFirstBuild = false;

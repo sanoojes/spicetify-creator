@@ -44,9 +44,9 @@ export async function dev(options: DevCLIOptions) {
       const outFiles = getOutFiles(config, true);
 
       if (config.template === "custom-app") {
-        await injectHMRCustomApp(server.link, server.wsLink, outFiles, config);
+        await injectHMRCustomApp(server.link, server.wsLink, outFiles, config, server.port);
       } else {
-        await injectHMRExtension(server.link, server.wsLink, outFiles, config);
+        await injectHMRExtension(server.link, server.wsLink, outFiles, config, server.port);
       }
 
       ctx = await context(getJSDevOptions(config, { ...options, outFiles, server }));

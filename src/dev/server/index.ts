@@ -1,5 +1,6 @@
 // TODO: make a good homepage
 import { createServer, type IncomingHttpHeaders } from "node:http";
+import { createServer as createNetServer } from "node:net";
 import { WebSocketServer, WebSocket } from "ws";
 import { root } from "@/dev/server/templates";
 import type { HMRServerConfig } from "@/config/schema";
@@ -11,7 +12,9 @@ import { createReadStream, existsSync, statSync } from "node:fs";
 import type { HMRMessage } from "@/dev/server/types";
 export type { HMRServer } from "@/dev/server/types";
 
-export const WS_PATH = "/spicetify-creator";
+export function getWSPath(port: number) {
+  return `/spicetify-creator-${port}`;
+}
 
 export async function createHmrServer(config: HMRServerConfig, logger = createLogger("hmrServer")) {
   const { port = DEFAULT_PORT, serveDir = outDir } = config;
@@ -29,6 +32,33 @@ export async function createHmrServer(config: HMRServerConfig, logger = createLo
     ".svg": "image/svg+xml",
     ".ico": "image/x-icon",
   };
+
+  async function isPortAvailable(port: number): Promise<boolean> {
+    return new Promise((resolve) => {
+      const server = createNetServer();
+      server.once("error", () => resolve(false));
+      server.once("listening", () => {
+        server.close(() => resolve(true));
+      });
+      server.listen(port);
+    });
+  }
+
+  let actualPort = port;
+  const portsToCheck = Array.from({ length: 10 }, (_, i) => port + i);
+  const results = await Promise.all(portsToCheck.map(async (p) => ({ port: p, available: await isPortAvailable(p) })));
+
+  for (const result of results) {
+    if (result.available) {
+      actualPort = result.port;
+      break;
+    }
+    logger.debug(`Port ${result.port} is in use, trying ${result.port + 1}...`);
+  }
+
+  if (actualPort !== port) {
+    logger.info(pc.yellow(`Port ${port} is in use, using port ${actualPort} instead`));
+  }
 
   const httpServer = createServer((req, res) => {
     const corsHeaders = {
@@ -83,7 +113,7 @@ export async function createHmrServer(config: HMRServerConfig, logger = createLo
 
   httpServer.on("upgrade", (req, socket, head) => {
     const { url } = req;
-    if (!url?.startsWith(WS_PATH)) {
+    if (!url?.startsWith(getWSPath(actualPort))) {
       socket.destroy();
       return;
     }
@@ -116,9 +146,9 @@ export async function createHmrServer(config: HMRServerConfig, logger = createLo
   return {
     start: async () =>
       new Promise<void>((resolve) => {
-        httpServer.listen(port, () => {
+        httpServer.listen(actualPort, () => {
           logger.debug(
-            `${pc.bold("HTTP Server Started at")}: ${pc.cyan(`http://localhost:${port}/`)}`,
+            `${pc.bold("HTTP Server Started at")}: ${pc.cyan(`http://localhost:${actualPort}/`)}`,
           );
           isRunning = true;
           resolve();
@@ -148,16 +178,16 @@ export async function createHmrServer(config: HMRServerConfig, logger = createLo
     broadcast,
 
     get port() {
-      return port;
+      return actualPort;
     },
     get isRunning() {
       return isRunning;
     },
     get link() {
-      return `http://localhost:${port}`;
+      return `http://localhost:${actualPort}`;
     },
     get wsLink() {
-      return `ws://localhost:${port}${WS_PATH}`;
+      return `ws://localhost:${actualPort}${getWSPath(actualPort)}`;
     },
   };
 }

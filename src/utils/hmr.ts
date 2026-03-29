@@ -16,8 +16,11 @@ export const injectHMRExtension = async (
   wsLink: string,
   outFiles: OutFiles,
   config: Config,
+  port: number,
 ) => {
-  const extName = `sc-live-reload-helper.js`;
+  const extName = port === 54321
+    ? `sc-live-reload-helper.js`
+    : `sc-live-reload-helper-${port}.js`;
   const spiceConfig = await getSpicetifyConfig();
 
   const cleanup = () => {
@@ -52,7 +55,7 @@ export const injectHMRExtension = async (
         _JS_PATH: JSON.stringify(`/files/${outFiles.js}`),
         _CSS_PATH: JSON.stringify(outFiles.css ? `/files/${outFiles.css}` : `/files/app.css`),
         _REMOVE_CMD: JSON.stringify(
-          `spicetify config extensions sc-live-reload-helper.js- && spicetify apply`,
+          `spicetify config extensions ${extName}- && spicetify apply`,
         ),
         _CSS_ID: JSON.stringify(
           config.template === "extension" && config.cssId ? config.cssId : "sc-injected-css",
@@ -82,6 +85,7 @@ export const injectHMRCustomApp = async (
   wsLink: string,
   outFiles: OutFiles,
   config: Config,
+  port: number,
 ) => {
   if (config.template !== "custom-app") {
     throw new Error("only supports custom-app templates");
@@ -89,13 +93,17 @@ export const injectHMRCustomApp = async (
 
   const identifier = getEnName(config.name);
   const spiceConfig = await getSpicetifyConfig();
-  const customAppId = urlSlugify(identifier);
+  const customAppId = port === 54321
+    ? urlSlugify(identifier)
+    : `${urlSlugify(identifier)}-${port}`;
 
-  runSpice(["config", "extensions", "sc-live-reload-helper.js-"]);
-
+  const extName = port === 54321
+    ? `sc-live-reload-helper.js`
+    : `sc-live-reload-helper-${port}.js`;
   const cleanup = () => {
     logger.info(`Removing Live reload custom-app...`);
     try {
+      runSpice(["config", "extensions", `${extName}-`]);
       runSpice(["config", "custom_apps", `${customAppId}-`]);
       runSpice(["apply"]);
       logger.info(pc.green(`${CHECK} Cleanup successful.`));

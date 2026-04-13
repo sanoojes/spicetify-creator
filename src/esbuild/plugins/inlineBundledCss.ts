@@ -3,7 +3,7 @@ import { transform } from "esbuild";
 import { readFileSync } from "node:fs";
 import { injectCSSFilePath } from "@/metadata";
 
-export function inlineBundledCss(styleId: string): Plugin {
+export function inlineBundledCss(styleId: string, minify = true): Plugin {
   return {
     name: "inline-bundled-css",
     setup(build) {
@@ -22,6 +22,7 @@ export function inlineBundledCss(styleId: string): Plugin {
             const injectTemplate = readFileSync(injectCSSFilePath, "utf-8");
             const { code: injectScript } = await transform(injectTemplate, {
               loader: "js",
+              minify,
               define: {
                 __ESBUILD__STYLE_ID__: JSON.stringify(styleId),
                 __ESBUILD__CSS_CONTENT__: JSON.stringify(cssContent),

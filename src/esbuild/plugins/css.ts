@@ -63,7 +63,7 @@ export function css({
   ];
 
   if (inline && styleId) {
-    plugins.push(inlineBundledCss(styleId));
+    plugins.push(inlineBundledCss(styleId, minify));
   }
 
   return plugins;

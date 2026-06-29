@@ -80,7 +80,7 @@ export class Logger {
   }
 
   clear() {
-    if (!process.stdout.isTTY || process.env.CI) return;
+    if (!process.stdout.isTTY || env.CI || env.noClear) return;
     if (this.isDev) {
       this.log("clear skipped");
       return;

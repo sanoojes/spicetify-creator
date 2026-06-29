@@ -17,6 +17,84 @@
     warning: `⚠️`,
   };
 
+  const ANSI_REGEX = /\x1b\[[0-9;]*m/g;
+
+  function stripAnsi(str) {
+    if (typeof str !== "string") return str;
+    return str.replace(ANSI_REGEX, "");
+  }
+
+  function parseAnsiColors(str) {
+    if (typeof str !== "string") return str;
+
+    const ansiMap = {
+      1: "font-weight: bold",
+      3: "font-style: italic",
+      4: "text-decoration: underline",
+      30: "color: #0",
+      31: "color: #e91429",
+      32: "color: #1ed760",
+      33: "color: #f59b23",
+      34: "color: #3b82f6",
+      35: "color: #a855f7",
+      36: "color: #06b6d4",
+      37: "color: #fff",
+      90: "color: #6b7280",
+      91: "color: #f87171",
+      92: "color: #4ade80",
+      93: "color: #facc15",
+      94: "color: #60a5fa",
+      95: "color: #c084fc",
+      96: "color: #22d3ee",
+      97: "color: #f3f4f6",
+    };
+
+    let result = "";
+    let currentStyle = "";
+    let lastIndex = 0;
+
+    const regex = /\x1b\[([0-9;]*)m/g;
+    let match;
+
+    while ((match = regex.exec(str)) !== null) {
+      result += str.slice(lastIndex, match.index);
+      const code = match[1];
+
+      if (code === "0" || code === "") {
+        if (currentStyle) {
+          result += `</span>`;
+          currentStyle = "";
+        }
+      } else {
+        const codes = code.split(";").map((c) => parseInt(c, 10));
+        const styles = [];
+        for (const c of codes) {
+          if ((c >= 30 && c <= 37) || (c >= 90 && c <= 97)) {
+            const style = ansiMap[String(c)];
+            if (style) styles.push(style);
+          } else if (c === 1) {
+            styles.push("font-weight: bold");
+          } else if (c === 3) {
+            styles.push("font-style: italic");
+          } else if (c === 4) {
+            styles.push("text-decoration: underline");
+          }
+        }
+        if (styles.length > 0) {
+          if (currentStyle) result += `</span>`;
+          currentStyle = styles.join("; ");
+          result += `<span style="${currentStyle}">`;
+        }
+      }
+      lastIndex = match.index + match[0].length;
+    }
+
+    result += str.slice(lastIndex);
+    if (currentStyle) result += `</span>`;
+
+    return result || stripAnsi(str);
+  }
+
   class SpicetifyDevTools {
     constructor() {
       this.state = {
@@ -179,7 +257,8 @@
       const fragment = document.createDocumentFragment();
 
       errors.forEach((err, index) => {
-        const msg = err.text || err.message || String(err);
+        const rawMsg = err.text || err.message || String(err);
+        const msg = parseAnsiColors(rawMsg);
         const item = document.createElement("div");
         item.className = "sc-err-item";
 

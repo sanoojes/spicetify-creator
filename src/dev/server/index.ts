@@ -46,7 +46,9 @@ export async function createHmrServer(config: HMRServerConfig, logger = createLo
 
   let actualPort = port;
   const portsToCheck = Array.from({ length: 10 }, (_, i) => port + i);
-  const results = await Promise.all(portsToCheck.map(async (p) => ({ port: p, available: await isPortAvailable(p) })));
+  const results = await Promise.all(
+    portsToCheck.map(async (p) => ({ port: p, available: await isPortAvailable(p) })),
+  );
 
   for (const result of results) {
     if (result.available) {

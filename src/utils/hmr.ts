@@ -18,9 +18,7 @@ export const injectHMRExtension = async (
   config: Config,
   port: number,
 ) => {
-  const extName = port === 54321
-    ? `sc-live-reload-helper.js`
-    : `sc-live-reload-helper-${port}.js`;
+  const extName = port === 54321 ? `sc-live-reload-helper.js` : `sc-live-reload-helper-${port}.js`;
   const spiceConfig = await getSpicetifyConfig();
 
   const cleanup = () => {
@@ -54,9 +52,7 @@ export const injectHMRExtension = async (
         _HOT_RELOAD_LINK: JSON.stringify(wsLink),
         _JS_PATH: JSON.stringify(`/files/${outFiles.js}`),
         _CSS_PATH: JSON.stringify(outFiles.css ? `/files/${outFiles.css}` : `/files/app.css`),
-        _REMOVE_CMD: JSON.stringify(
-          `spicetify config extensions ${extName}- && spicetify apply`,
-        ),
+        _REMOVE_CMD: JSON.stringify(`spicetify config extensions ${extName}- && spicetify apply`),
         _CSS_ID: JSON.stringify(
           config.template === "extension" && config.cssId ? config.cssId : "sc-injected-css",
         ),
@@ -93,13 +89,9 @@ export const injectHMRCustomApp = async (
 
   const identifier = getEnName(config.name);
   const spiceConfig = await getSpicetifyConfig();
-  const customAppId = port === 54321
-    ? urlSlugify(identifier)
-    : `${urlSlugify(identifier)}-${port}`;
+  const customAppId = port === 54321 ? urlSlugify(identifier) : `${urlSlugify(identifier)}-${port}`;
 
-  const extName = port === 54321
-    ? `sc-live-reload-helper.js`
-    : `sc-live-reload-helper-${port}.js`;
+  const extName = port === 54321 ? `sc-live-reload-helper.js` : `sc-live-reload-helper-${port}.js`;
   const cleanup = () => {
     logger.info(`Removing Live reload custom-app...`);
     try {

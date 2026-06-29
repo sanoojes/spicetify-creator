@@ -1,4 +1,4 @@
-/// <reference path="./types/globals.d.ts" />
+import "./types/globals.d.ts";
 
 // CSS modules
 type CSSModuleClasses = { readonly [key: string]: string };

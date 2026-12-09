@@ -1,0 +1,107 @@
+import { Command, Option } from "commander";
+import * as v from "valibot";
+
+import {
+  frameworkTypes,
+  languageTypes,
+  linterTypes,
+  packageManagers,
+  templateTypes,
+} from "@/choices";
+import { DOCS_LINK } from "@/constants";
+import { pc } from "@/utils/common";
+import { logger } from "@/utils/logger";
+import { runCommand } from "@/utils/run-command";
+import { safeParse } from "@/utils/schema";
+
+const PathSchema = v.optional(v.string());
+const OptionsSchema = v.strictObject({
+  name: v.optional(v.string()),
+  yes: v.optional(v.boolean()),
+  input: v.optional(v.boolean()),
+  install: v.boolean(),
+  git: v.boolean(),
+  dirCheck: v.boolean(),
+  language: v.optional(v.picklist(languageTypes)),
+  type: v.optional(v.picklist(templateTypes)),
+  framework: v.optional(v.picklist(frameworkTypes)),
+  linter: v.optional(v.picklist(linterTypes)),
+  packageManager: v.optional(v.picklist(packageManagers)),
+});
+
+export type Path = v.InferOutput<typeof PathSchema>;
+export type CreateOptions = v.InferOutput<typeof OptionsSchema>;
+
+const typeOption = new Option("-t, --type <name>", "Project type to create").choices(templateTypes);
+
+const linterOption = new Option("--linter <name>", "Linter to use").choices(linterTypes);
+
+const langOption = new Option("--language <lang>", "Language to use").choices(languageTypes);
+
+const frameworkOption = new Option("--framework <name>", "Framework to use").choices(
+  frameworkTypes,
+);
+
+const packageManagerOption = new Option(
+  "--pm, --package-manager <name>",
+  "Package manager to use",
+).choices(packageManagers);
+
+export const create = new Command("create")
+  .description("Scaffolds a new spicetify project")
+  .argument("[path]", "Where the project will be created")
+  .option("-n, --name <name>", "Package name for the project")
+  .option("-y, --yes", "Accept defaults without prompting")
+  .option("--no-input", "Disable interactive prompts (requires --yes)")
+  .addOption(typeOption)
+  .addOption(langOption)
+  .addOption(frameworkOption)
+  .addOption(linterOption)
+  .addOption(packageManagerOption)
+  .option("--no-git", "Skip initializing a git repository")
+  .option("--no-install", "Skip installing packages")
+  .option("--no-dir-check", "Even if the folder is not empty, no prompt will be shown")
+  .addHelpText(
+    "after",
+    `
+Examples:
+  $ sc create my-extension
+  $ sc create my-theme -y -t theme --language ts --framework react
+  $ sc create my-app -y -t custom-app --linter biome --pm bun
+
+Docs: ${DOCS_LINK}getting-started/`,
+  )
+  .action(async (path, opts) => {
+    const { createProject } = await import("@/create");
+
+    try {
+      const cwd = safeParse(PathSchema, path);
+      const options = safeParse(OptionsSchema, opts);
+
+      if ((!process.stdin.isTTY || options.input === false) && !options.yes) {
+        console.error(
+          pc.red(
+            "Interactive prompts are disabled in non-TTY / --no-input mode. Pass -y, --yes to accept defaults (see `sc create --help`).",
+          ),
+        );
+        process.exitCode = 1;
+        return;
+      }
+
+      await runCommand(
+        async () => {
+          await createProject(cwd, options);
+        },
+        {
+          outro: true,
+          message: (cmdOpts) =>
+            `Welcome to ${cmdOpts.name} CLI ${pc.gray(`(v${cmdOpts.version})`)}`,
+        },
+      );
+    } catch (error) {
+      logger.error(
+        `\nAn unexpected error occurred: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      process.exit(1);
+    }
+  });

@@ -1,0 +1,69 @@
+{
+  "name": "@spicemod/creator",
+  "version": "1.0.0-beta.0",
+  "description": "Easily make Spicetify extensions and themes",
+  "keywords": [
+    "cli",
+    "spicetify"
+  ],
+  "bugs": {
+    "url": "https://github.com/sanoojes/spicetify-creator/issues"
+  },
+  "license": "MIT",
+  "author": "Sanooj E Sanish <mail@sanooj.uk>",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/sanoojes/spicetify-creator"
+  },
+  "bin": {
+    "sc": "./dist/bin.mjs",
+    "spicemod-creator": "./dist/bin.mjs"
+  },
+  "files": [
+    "dist"
+  ],
+  "type": "module",
+  "exports": {
+    ".": "./dist/index.mjs",
+    "./vite": "./dist/vite.mjs",
+    "./bin": "./dist/bin.mjs",
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsdown",
+    "dev": "tsdown --watch",
+    "prepublishOnly": "bun run build",
+    "start": "bun run src/bin.ts",
+    "start:node": "bun run build && node ./dist/bin.mjs",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:coverage": "vitest run --coverage",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@clack/prompts": "^1.9.0",
+    "commander": "^15.1.0",
+    "dotenv": "^18.0.10",
+    "ini": "^7.0.0",
+    "picocolors": "^1.1.1",
+    "sass-embedded": "^1.109.0",
+    "tinyglobby": "^0.2.17",
+    "valibot": "^1.6.0",
+    "vite": "8.4.2"
+  },
+  "devDependencies": {
+    "@types/ini": "^4.1.1",
+    "@types/node": "^26.6.11",
+    "jiti": "^2.7.0",
+    "tsdown": "^0.23.9",
+    "typescript": "^7.0.2",
+    "vite-plugin-external": "workspace:*",
+    "vitest": "^5.1.2"
+  },
+  "engines": {
+    "node": "^20.19.0 || >=22.12.0"
+  }
+}

@@ -1,0 +1,30 @@
+# yaml-language-server: $schema=https://lefthook.dev/schema.json
+# https://lefthook.dev/configuration/
+
+pre-commit:
+  parallel: true
+  jobs:
+    - name: "format"
+      glob: "*.{js,jsx,ts,tsx,json,md,yml,yaml}"
+      run: bunx oxfmt --write {staged_files}
+      stage_fixed: true
+
+    - name: "lint"
+      glob: "*.{js,jsx,ts,tsx}"
+      run: bunx oxlint {staged_files}
+
+prepare-commit-msg:
+  skip:
+    - merge
+    - rebase
+  jobs:
+    - name: "commitizen"
+      interactive: true
+      run: bunx cz --hook
+      env:
+        LEFTHOOK: "0"
+
+commit-msg:
+  jobs:
+    - name: "commit message check"
+      run: bunx commitlint --edit {1}

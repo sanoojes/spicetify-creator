@@ -1,0 +1,464 @@
+---
+title: Publishing to Marketplace
+description: Generate and validate Spicetify Marketplace manifest.json files for extensions, themes, and custom apps.
+---
+
+import { Aside, Steps, TabItem, Tabs } from "@astrojs/starlight/components";
+
+Spicetify Marketplace discovers creations from **public GitHub repositories** that have the matching GitHub topic tag and a valid **`manifest.json`** in the repository root.
+
+> Adapted primarily from the official [Spicetify Marketplace Publishing to Marketplace guide](https://github.com/spicetify/marketplace/wiki/Publishing-to-Marketplace).
+
+<Aside type="caution" title="Always verify manifest.json">
+  Always inspect the generated `manifest.json` (fields, relative paths vs hosted URLs, `branch`,
+  `include`, and `format`) and run `sc manifest --check` before pushing or publishing to
+  Marketplace.
+</Aside>
+
+## Requirements
+
+<Steps>
+
+1. **Create a public GitHub repository** and add the topic tag for your project type:
+
+   | Project Type | GitHub Topic Tag       |
+   | ------------ | ---------------------- |
+   | Extension    | `spicetify-extensions` |
+   | Theme        | `spicetify-themes`     |
+   | Custom App   | `spicetify-apps`       |
+
+2. **Add a preview image and update `README.md` and `package.json`** (`description`, `author`, `keywords`).
+
+3. **Generate a root `manifest.json`** where all local paths are relative to the Git repository root (or `http://` / `https://` URLs).
+
+4. **Ensure built files referenced by `manifest.json` are committed** (either on your default branch or via a release/`dist` branch).
+
+</Steps>
+
+## Vite Plugin
+
+Enable `marketplace` in `spicetify()` to generate and validate `<repoRoot>/manifest.json` on every `vite build`:
+
+```ts title="vite.config.ts"
+import { defineConfig } from "vite";
+import { spicetify } from "@spicemod/creator/vite";
+
+export default defineConfig({
+  plugins: [
+    spicetify({
+      type: "extension",
+      marketplace: true,
+    }),
+  ],
+});
+```
+
+You can also pass an options object to override auto-detected fields, target monorepo arrays, host built assets on GitHub Pages via `baseUrl`, or configure non-strict warnings:
+
+```ts title="vite.config.ts"
+import { defineConfig } from "vite";
+import { spicetify } from "@spicemod/creator/vite";
+
+export default defineConfig({
+  plugins: [
+    spicetify({
+      type: "theme",
+      marketplace: {
+        description: "Minimal dark Spotify theme",
+        preview: "assets/preview.png",
+        // Optional: host built theme.mjs and user.css under a dedicated /spice subpath
+        baseUrl: "https://your-username.github.io/your-theme/spice",
+        tags: ["dark", "minimal"],
+      },
+    }),
+  ],
+});
+```
+
+Setting `baseUrl` is optional—you can omit it to keep repo-relative `dist/` paths, or override individual fields (`main`, `usercss`, `schemes`, `include`, `preview`, `readme`) with any URL or relative path.
+
+## CLI (`sc manifest`)
+
+Use `sc manifest` to generate or validate `manifest.json` from the command line without editing `vite.config.ts`:
+
+<Tabs syncKey="pkg">
+  <TabItem label="npm">
+
+```sh
+npx sc manifest
+npx sc manifest --check
+```
+
+  </TabItem>
+  <TabItem label="pnpm">
+
+```sh
+pnpm dlx sc manifest
+pnpm dlx sc manifest --check
+```
+
+  </TabItem>
+  <TabItem label="yarn">
+
+```sh
+yarn dlx sc manifest
+yarn dlx sc manifest --check
+```
+
+  </TabItem>
+  <TabItem label="bun">
+
+```sh
+bunx sc manifest
+bunx sc manifest --check
+```
+
+  </TabItem>
+</Tabs>
+
+`sc manifest --check` validates the schema of every entry in `manifest.json`, checks that all referenced local files exist relative to the repository root, rejects `raw.githubusercontent.com` URLs in `include`, and exits with code `1` on failure.
+
+## Auto-Detection
+
+When `marketplace: true` (or fields are omitted in `marketplace: { ... }`), `@spicemod/creator` resolves metadata automatically:
+
+| Field                | Default / Auto-Detection                                                                                                                 |
+| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`               | `spicetify({ name })` -> `package.json` `name` -> folder name (trailing `.js`/`.mjs` stripped for extensions)                            |
+| `description`        | `package.json` `description`                                                                                                             |
+| `preview`            | First match in `{,assets/,media/,screenshots/,images/,docs/,.github/}{preview,screenshot,banner,demo,cover}.{png,jpg,jpeg,webp,gif,svg}` |
+| `readme`             | First match in `{README,readme,Readme}{,.md,.mdx,.txt}`                                                                                  |
+| `main` _(extension)_ | Built entry chunk from `vite build` (e.g. `dist/<slug>.mjs`), or `${baseUrl}/<slug>.mjs` when `baseUrl` is set                           |
+| `usercss` _(theme)_  | Built `user.css` asset from `vite build` (e.g. `dist/user.css`), or `${baseUrl}/user.css` when `baseUrl` is set                          |
+| `schemes` _(theme)_  | First match in `{,src/,theme/,styles/}{color,schemes}.ini`                                                                               |
+| `include` _(theme)_  | `${baseUrl}/theme.<ext>` when `baseUrl` is set (omit `baseUrl` or pass `include` explicitly for custom URLs)                             |
+| `authors`            | Parsed from `package.json` `author` and `contributors`                                                                                   |
+| `tags`               | `package.json` `keywords`                                                                                                                |
+| `branch`             | Omitted by default (Marketplace uses your repo's default branch); set `branch: true` to use current Git branch                           |
+
+## Path Resolution
+
+When files like `src/color.ini`, `dist/user.css`, or `dist/<slug>.js` are committed in your repository (or on a configured `branch`), you can use **repo-relative paths** in `manifest.json`:
+
+- Marketplace initially resolves relative paths against `https://raw.githubusercontent.com/<user>/<repo>/<branch>/<path>`.
+- At runtime, Marketplace automatically rewrites GitHub Raw URLs for **`main`** (extensions) and **`usercss`** (theme stylesheets) to **`https://cdn.jsdelivr.<tld>/gh/<user>/<repo>@<branch>/<path>`** (and adds `type="module"` automatically when the extension file ends with `.mjs`), while also resolving relative CSS `url(...)` assets alongside `user.css`.
+- **`schemes`** (`src/color.ini`), **`preview`**, and **`readme`** fetch directly from GitHub Raw (or from explicit `https://` URLs if you host them elsewhere).
+- **`include`** URLs for theme JavaScript do not resolve relative repo paths—use a hosted HTTPS URL such as GitHub Pages (`baseUrl`) rather than a GitHub RAW link.
+
+## Schemas
+
+### Extension
+
+- **Required:** `name`, `description`, `preview`, `main`, `readme`
+- **Optional:** `branch`, `authors`, `tags`
+
+<Aside type="tip">
+  Marketplace supports default `.mjs` extensions (`dist/<slug>.mjs`) automatically by loading rewritten
+  jsDelivr `.mjs` scripts as `<script type="module">`, alongside classic `.js` bundles.
+</Aside>
+
+```json title="manifest.json"
+{
+  "name": "my-extension",
+  "description": "Adds custom shortcuts to Spotify",
+  "preview": "assets/preview.png",
+  "main": "dist/my-extension.mjs",
+  "readme": "README.md",
+  "authors": [{ "name": "Your Name", "url": "https://github.com/your-name" }],
+  "tags": ["shortcuts"]
+}
+```
+
+### Theme
+
+- **Required:** `name`, `description`, `preview`, `usercss`, `schemes`, `readme`
+- **Optional:** `include`, `branch`, `authors`, `tags`
+
+<Aside type="caution">
+  GitHub RAW links (`raw.githubusercontent.com`) do **not** work in `include` for theme JavaScript
+  extensions. Host built theme JS (`theme.mjs` or `theme.js`) on GitHub Pages or a CDN instead.
+</Aside>
+
+```json title="manifest.json"
+{
+  "name": "my-theme",
+  "description": "Clean dark theme for Spotify",
+  "preview": "assets/preview.png",
+  "usercss": "https://your-name.github.io/my-theme/spice/user.css",
+  "schemes": "src/color.ini",
+  "readme": "README.md",
+  "include": ["https://your-name.github.io/my-theme/spice/theme.mjs"],
+  "tags": ["dark", "minimal"]
+}
+```
+
+### Custom App
+
+- **Required:** `name`, `description`, `preview`, `readme`
+- **Optional:** `branch`, `authors`, `tags`
+
+<Aside type="note">
+  Spicetify uses **two different `manifest.json` files** for custom apps:
+  - `dist/manifest.json` is the **Spicetify runtime manifest** (`icon`, `active-icon`, `subfiles_extension`) needed when installing into `CustomApps/`.
+  - `<repoRoot>/manifest.json` is the **Marketplace card manifest** (`name`, `description`, `preview`, `readme`).
+
+Marketplace lets users browse custom apps, while installation stays manual via your README or releases.
+
+</Aside>
+
+```json title="manifest.json"
+{
+  "name": "my-custom-app",
+  "description": "Custom Spotify stats page",
+  "preview": "assets/preview.png",
+  "readme": "README.md",
+  "tags": ["stats"]
+}
+```
+
+## Monorepos
+
+To publish multiple creations from subdirectories in a single repository, Marketplace supports a JSON array in `<repoRoot>/manifest.json`. Set `mode: "merge"` in each package's config so `vite build` (or `sc manifest --merge`) upserts that package's entry by `name` with paths relative to the Git repository root:
+
+```ts title="packages/hide-podcasts/vite.config.ts"
+import { defineConfig } from "vite";
+import { spicetify } from "@spicemod/creator/vite";
+
+export default defineConfig({
+  plugins: [
+    spicetify({
+      type: "extension",
+      marketplace: {
+        mode: "merge",
+      },
+    }),
+  ],
+});
+```
+
+## GitHub Pages
+
+Scaffolded projects ignore `/dist` in `.gitignore` by default. Instead of committing build outputs on `main`, you can deploy `dist/` with a [GitHub Pages custom workflow](https://docs.github.com/en/pages/getting-started-with-github-pages/using-custom-workflows-with-github-pages) and serve your built Spicetify files from a configurable subpath such as `/spice` (so they never collide with docs, demos, or other files at your site root).
+
+<Steps>
+
+1. In your GitHub repository, open **Settings -> Pages** and under **Build and deployment** set **Source** to **GitHub Actions**.
+
+2. Set `marketplace.baseUrl` in `vite.config.ts` to match your Pages URL and chosen subpath (for example `https://<username>.github.io/<repo>/spice`), then generate root `manifest.json` (`vite build` or `sc manifest --base-url ...`) and commit `manifest.json`.
+
+3. Add `.github/workflows/pages.yml` using GitHub's official Pages actions (`actions/configure-pages@v5`, `actions/upload-pages-artifact@v3`, `actions/deploy-pages@v4`). Change `SPICE_SUBPATH` (or leave it empty `.` to publish at root) and pick the setup step for your package manager:
+
+</Steps>
+
+<Tabs syncKey="pkg">
+  <TabItem label="bun">
+
+```yaml title=".github/workflows/pages.yml"
+name: Deploy Spicetify files to GitHub Pages
+
+on:
+  push:
+    branches: ["main"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
+
+env:
+  # Change or set to "" if you want files at the GitHub Pages root
+  SPICE_SUBPATH: spice
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Pages
+        uses: actions/configure-pages@v5
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Install & Build
+        run: |
+          bun install --frozen-lockfile
+          bun run build
+          bunx sc manifest --check
+
+      - name: Stage Pages artifact
+        run: |
+          mkdir -p "_site/${SPICE_SUBPATH}"
+          cp -r dist/. "_site/${SPICE_SUBPATH}/"
+
+      - name: Upload artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: "_site"
+
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
+```
+
+  </TabItem>
+  <TabItem label="npm">
+
+```yaml title=".github/workflows/pages.yml"
+name: Deploy Spicetify files to GitHub Pages
+
+on:
+  push:
+    branches: ["main"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
+
+env:
+  SPICE_SUBPATH: spice
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Pages
+        uses: actions/configure-pages@v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install & Build
+        run: |
+          npm ci
+          npm run build
+          npx sc manifest --check
+
+      - name: Stage Pages artifact
+        run: |
+          mkdir -p "_site/${SPICE_SUBPATH}"
+          cp -r dist/. "_site/${SPICE_SUBPATH}/"
+
+      - name: Upload artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: "_site"
+
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
+```
+
+  </TabItem>
+  <TabItem label="pnpm">
+
+```yaml title=".github/workflows/pages.yml"
+name: Deploy Spicetify files to GitHub Pages
+
+on:
+  push:
+    branches: ["main"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
+
+env:
+  SPICE_SUBPATH: spice
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Pages
+        uses: actions/configure-pages@v5
+
+      # Setup pnpm, Node.js runtime, and run pnpm install automatically
+      - name: Setup pnpm
+        uses: pnpm/setup@v3
+        with:
+          runtime: node@24
+          cache: true
+          require-lockfile: true
+
+      - name: Build
+        run: |
+          pnpm run build
+          pnpm exec sc manifest --check
+
+      - name: Stage Pages artifact
+        run: |
+          mkdir -p "_site/${SPICE_SUBPATH}"
+          cp -r dist/. "_site/${SPICE_SUBPATH}/"
+
+      - name: Upload artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: "_site"
+
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
+```
+
+  </TabItem>
+</Tabs>
+
+<Aside type="tip">
+  Because files copy into `_site/${SPICE_SUBPATH}`, you can also copy docs or landing page files
+  into `_site/` in the same workflow without collisions. If you prefer not to use GitHub Pages at
+  all, you can simply commit `/dist` on `main` (or push builds to a separate `branch: "dist"`).
+</Aside>
+
+## Snippets
+
+CSS snippets are not published from personal repositories with `manifest.json`. Instead, submit a pull request to [`spicetify/spicetify-marketplace`](https://github.com/spicetify/spicetify-marketplace) adding your snippet entry (`title`, `description`, single-line `code`, and `preview`) to `snippets.ts`.

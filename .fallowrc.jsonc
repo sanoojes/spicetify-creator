@@ -1,0 +1,33 @@
+{
+  "$schema": "https://raw.githubusercontent.com/fallow-rs/fallow/main/schema.json",
+  "entry": ["packages/spicemod-creator/templates/**"],
+  "duplicates": {
+    "ignore": ["packages/spicemod-creator/templates/**"],
+  },
+  "rules": {
+    "unused-dependencies": "warn",
+  },
+  "ignoreExports": [
+    { "file": "packages/spicemod-creator/src/create/index.ts", "exports": ["*"] },
+    { "file": "packages/spicemod-creator/src/metadata.ts", "exports": ["*"] },
+    { "file": "packages/spicemod-creator/src/commands/create.ts", "exports": ["*"] },
+  ],
+  "ignorePatterns": ["apps/docs/.astro/**", "tmp/**"],
+  "ignoreUnresolvedImports": [
+    "#/css/app.module.css",
+    "#/extension/app.css",
+    "#/components/Onboarding",
+    "#/app.css",
+  ],
+  "ignoreDependencies": [
+    "eslint",
+    "@eslint/css",
+    "@eslint/js",
+    "eslint-plugin-react",
+    "globals",
+    "react",
+    "react-dom",
+    "typescript-eslint",
+    "sharp",
+  ],
+}

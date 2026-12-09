@@ -41,5 +41,5 @@
     "builtin": true
   },
   "globals": {},
-  "ignorePatterns": ["templates/**", "src/client/types/spicetify.ts"]
+  "ignorePatterns": ["**/templates/**", "**/dist/**", "**/.astro/**", "tmp/**"]
 }

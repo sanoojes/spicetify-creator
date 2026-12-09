@@ -25,6 +25,8 @@ report.[0-9]_.[0-9]_.[0-9]_.[0-9]_.json
 # caches
 .eslintcache
 .cache
+.turbo
+.astro
 *.tsbuildinfo
 
 # IntelliJ based IDEs
@@ -35,3 +37,7 @@ report.[0-9]_.[0-9]_.[0-9]_.[0-9]_.json
 
 # Test folder
 .test
+.fallow/
+
+.vitest
+tmp/

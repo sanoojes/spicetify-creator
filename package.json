@@ -1,84 +1,43 @@
 {
-  "name": "@spicemod/creator",
-  "version": "0.0.38",
-  "description": "Easily make Spicetify extensions and themes",
-  "keywords": [
-    "cli",
-    "spicetify"
-  ],
-  "bugs": {
-    "url": "https://github.com/sanoojes/spicetify-creator/issues"
-  },
-  "license": "GPL-3.0",
-  "author": "Sanooj E Sanish <mail@sanooj.uk>",
-  "repository": {
-    "type": "git",
-    "url": "https://github.com/sanoojes/spicetify-creator"
-  },
-  "bin": {
-    "sc": "./dist/bin.mjs",
-    "spicetify-creator": "./dist/bin.mjs"
-  },
-  "files": [
-    "dist",
-    "templates",
-    "client.d.ts"
+  "name": "spicemod-monorepo",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "packages/*"
   ],
   "type": "module",
-  "exports": {
-    ".": "./dist/index.mjs",
-    "./client": {
-      "types": "./client.d.ts"
-    },
-    "./bin": "./dist/bin.mjs",
-    "./package.json": "./package.json"
-  },
   "scripts": {
-    "build": "tsdown",
-    "dev": "tsdown --watch",
+    "build": "turbo run build",
+    "dev": "turbo run dev",
     "fmt": "oxfmt",
     "fmt:check": "oxfmt --check",
     "lint": "oxlint",
     "lint:fix": "oxlint --fix",
-    "prepublishOnly": "bun run build",
-    "start": "bun run src/bin.ts",
-    "start:node": "bun run build && node ./dist/bin.mjs",
-    "test": "vitest",
-    "test:coverage": "vitest run --coverage",
-    "typecheck": "tsc --noEmit"
-  },
-  "dependencies": {
-    "@clack/prompts": "^0.11.0",
-    "@csstools/postcss-minify": "^3.0.0",
-    "autoprefixer": "^10.5.2",
-    "c12": "^3.3.4",
-    "commander": "^14.0.3",
-    "dotenv": "^17.4.2",
-    "esbuild": "^0.27.7",
-    "esbuild-plugin-sass": "^1.0.1",
-    "esbuild-sass-plugin": "^3.7.0",
-    "ini": "^6.0.0",
-    "nanostores": "^1.4.0",
-    "picocolors": "^1.1.1",
-    "postcss": "^8.5.16",
-    "postcss-import": "^16.1.1",
-    "postcss-modules": "^6.0.1",
-    "postcss-preset-env": "^11.3.2",
-    "tinyglobby": "^0.2.17",
-    "valibot": "^1.4.2",
-    "ws": "^8.21.0"
+    "prepare": "lefthook install",
+    "test": "turbo run test",
+    "typecheck": "turbo run typecheck",
+    "changeset": "changeset",
+    "version-packages": "changeset version",
+    "release": "changeset publish"
   },
   "devDependencies": {
-    "@types/bun": "^1.3.14",
-    "@types/ini": "^4.1.1",
-    "@types/postcss-import": "^14.0.3",
-    "@types/ws": "^8.18.1",
-    "jiti": "^2.7.0",
-    "oxfmt": "^0.28.0",
-    "oxlint": "^1.71.0",
-    "tsdown": "^0.20.3",
-    "typescript": "^5.9.3",
-    "vitest": "^4.1.9"
+    "@changesets/changelog-github": "^2.0.1",
+    "@changesets/cli": "^3.1.0",
+    "@commitlint/cli": "^21.3.0",
+    "@commitlint/config-conventional": "^21.3.0",
+    "commitizen": "^4.3.2",
+    "cz-conventional-changelog": "^3.3.0",
+    "fallow": "^3.55.0",
+    "lefthook": "^2.3.2",
+    "oxfmt": "^0.82.0",
+    "oxlint": "^1.97.0",
+    "turbo": "^2.11.14",
+    "typescript": "^7.0.2"
   },
-  "packageManager": "bun@1.3.4"
+  "config": {
+    "commitizen": {
+      "path": "./node_modules/cz-conventional-changelog"
+    }
+  },
+  "packageManager": "bun@1.4.5"
 }

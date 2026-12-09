@@ -1,0 +1,240 @@
+---
+title: Getting Started
+description: Scaffold a Spicetify extension, theme, or custom app with @spicemod/creator and run Vite dev/build.
+---
+
+import {
+  Aside,
+  CardGrid,
+  LinkButton,
+  LinkCard,
+  TabItem,
+  Tabs,
+} from "@astrojs/starlight/components";
+
+## Prerequisites
+
+- [Spicetify CLI v2](https://spicetify.app/docs/getting-started)
+- Node.js 20.19+ / 22.12+ or Bun 1.3+
+
+## Quick Start
+
+### 1. Create a Project
+
+Scaffold with your package manager:
+
+<Tabs syncKey="pkg">
+  <TabItem label="npm">
+
+```sh
+npx @spicemod/creator create
+```
+
+  </TabItem>
+  <TabItem label="pnpm">
+
+```sh
+pnpm dlx @spicemod/creator create
+```
+
+  </TabItem>
+  <TabItem label="yarn">
+
+```sh
+yarn dlx @spicemod/creator create
+```
+
+  </TabItem>
+  <TabItem label="bun">
+
+```sh
+bunx @spicemod/creator create
+```
+
+  </TabItem>
+</Tabs>
+
+Or skip prompts with `-y` and explicit flags:
+
+<Tabs syncKey="pkg">
+  <TabItem label="npm">
+
+```sh
+npx @spicemod/creator create my-extension -y -t extension --language ts --framework react --linter oxlint --pm npm
+```
+
+  </TabItem>
+  <TabItem label="pnpm">
+
+```sh
+pnpm dlx @spicemod/creator create my-extension -y -t extension --language ts --framework react --linter oxlint --pm pnpm
+```
+
+  </TabItem>
+  <TabItem label="yarn">
+
+```sh
+yarn dlx @spicemod/creator create my-extension -y -t extension --language ts --framework react --linter oxlint --pm yarn
+```
+
+  </TabItem>
+  <TabItem label="bun">
+
+```sh
+bunx @spicemod/creator create my-extension -y -t extension --language ts --framework react --linter oxlint --pm bun
+```
+
+  </TabItem>
+</Tabs>
+
+<Aside type="note" title="Failed type download during create">
+  Scaffolding fetches Spicetify type definitions from GitHub into `src/types/spicetify.d.ts`. If you
+  are offline, project creation still finishes and prints the download error. Run `npm run
+  update-types` (or `npx @spicemod/creator update-types`) inside the project once online.
+</Aside>
+
+### 2. Enter Project & Install Dependencies
+
+Change into the project directory (if you did not scaffold into `.`). If you passed `--no-install`, install dependencies:
+
+<Tabs syncKey="pkg">
+  <TabItem label="npm">
+
+```sh
+cd my-extension
+npm install
+```
+
+  </TabItem>
+  <TabItem label="pnpm">
+
+```sh
+cd my-extension
+pnpm install
+```
+
+  </TabItem>
+  <TabItem label="yarn">
+
+```sh
+cd my-extension
+yarn
+```
+
+  </TabItem>
+  <TabItem label="bun">
+
+```sh
+cd my-extension
+bun install
+```
+
+  </TabItem>
+</Tabs>
+
+### 3. Start Dev Server
+
+<Tabs syncKey="pkg">
+  <TabItem label="npm">
+
+```sh
+npm run dev
+```
+
+  </TabItem>
+  <TabItem label="pnpm">
+
+```sh
+pnpm dev
+```
+
+  </TabItem>
+  <TabItem label="yarn">
+
+```sh
+yarn dev
+```
+
+  </TabItem>
+  <TabItem label="bun">
+
+```sh
+bun run dev
+```
+
+  </TabItem>
+</Tabs>
+
+This starts Vite on port `54321` (auto-incremented if busy), injects the temporary dev loader into Spicetify, and runs `spicetify apply`. Press `Ctrl+C` when finished to remove temporary dev helpers.
+
+### 4. Build for Production
+
+<Tabs syncKey="pkg">
+  <TabItem label="npm">
+
+```sh
+npm run build
+```
+
+  </TabItem>
+  <TabItem label="pnpm">
+
+```sh
+pnpm build
+```
+
+  </TabItem>
+  <TabItem label="yarn">
+
+```sh
+yarn build
+```
+
+  </TabItem>
+  <TabItem label="bun">
+
+```sh
+bun run build
+```
+
+  </TabItem>
+</Tabs>
+
+## Next Steps
+
+<CardGrid>
+  <LinkCard
+    title="Project Structure"
+    description="Generated layout, #/* subpath imports, and Spicetify TypeScript types."
+    href="/project-structure/"
+  />
+  <LinkCard
+    title="Vite Plugin API"
+    description="Configure entry points, externals, output format, copy, and apply."
+    href="/reference/vite-plugin/"
+  />
+  <LinkCard
+    title="Extensions"
+    description="Startup scripts (.mjs or .js) with Spicetify React externals."
+    href="/guides/extensions/"
+  />
+  <LinkCard
+    title="Themes"
+    description="Paired theme.mjs/theme.js and user.css builds with CSS HMR."
+    href="/guides/themes/"
+  />
+  <LinkCard
+    title="Custom Apps"
+    description="Chunked index.js, style.css, manifest.json, and optional startup extension."
+    href="/guides/custom-apps/"
+  />
+  <LinkCard
+    title="CLI Reference"
+    description="Complete CLI command and flag reference for sc / spicemod-creator."
+    href="/reference/cli/"
+  />
+</CardGrid>
+
+<LinkButton href="/reference/environment/" variant="secondary" icon="right-arrow">
+  Environment & Troubleshooting
+</LinkButton>

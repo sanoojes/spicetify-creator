@@ -1,0 +1,751 @@
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
+
+import * as v from "valibot";
+
+import {
+  findFirstGlobMatch,
+  getEnName,
+  getOutputFormatInfo,
+  getPackageMeta,
+  type PackageAuthor,
+  type PackageMeta,
+} from "@/config";
+import { PREVIEW_GLOBS, README_GLOBS, THEME_SCHEMES_GLOBS } from "@/config/globs";
+import type { ResolvedSpicetifyConfig } from "@/config/schema";
+import {
+  isHttpUrl,
+  MarketplaceCustomAppManifestSchema,
+  MarketplaceExtensionManifestSchema,
+  MarketplaceIncludeUrlSchema,
+  MarketplaceThemeManifestSchema,
+  parseMarketplaceEntry,
+  type MarketplaceAuthor,
+  type MarketplaceManifestEntry,
+  type MarketplaceManifestFile,
+  type MarketplaceManifestMode,
+  type ResolvedMarketplaceOptions,
+} from "@/marketplace/schema";
+import { normalizePosix, urlSlugify } from "@/utils/common";
+import { mkdirp } from "@/utils/fs";
+
+export type ResolveMarketplaceInput = {
+  config: ResolvedSpicetifyConfig;
+  viteRoot: string;
+  outDir?: string;
+  builtMainPath?: string;
+  builtUserCssPath?: string;
+  builtThemeJsPath?: string;
+  /** Paths generated in-memory during Vite `build.write: false` that aren't on disk yet. */
+  inMemoryBundlePaths?: Set<string>;
+};
+
+export type ResolveMarketplaceResult = {
+  entry?: MarketplaceManifestEntry;
+  outFileAbs: string;
+  repoRoot: string;
+  warnings: string[];
+  errors: string[];
+};
+
+export type MarketplaceValidationResult = {
+  valid: boolean;
+  entriesCount: number;
+  errors: string[];
+  warnings: string[];
+};
+
+const PLACEHOLDER_DESCRIPTION_RE =
+  /^A Spicetify (?:extension|theme|custom-app) created with @spicemod\/creator$/;
+
+export function resolveRepoRoot(startDir: string, overrideRoot?: string): string {
+  const base = resolve(startDir);
+  if (overrideRoot) return resolve(base, overrideRoot);
+
+  let current = base;
+  while (true) {
+    if (existsSync(join(current, ".git"))) {
+      return current;
+    }
+    const parent = dirname(current);
+    if (parent === current) break;
+    current = parent;
+  }
+  return base;
+}
+
+function detectGitBranch(repoRoot: string): string | undefined {
+  if (!existsSync(join(repoRoot, ".git"))) return undefined;
+  try {
+    const branch = execFileSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], {
+      cwd: repoRoot,
+      stdio: ["ignore", "pipe", "ignore"],
+      encoding: "utf8",
+    }).trim();
+    return branch && branch !== "HEAD" ? branch : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function isGitIgnored(absPath: string, repoRoot: string): boolean {
+  if (!existsSync(join(repoRoot, ".git"))) return false;
+  try {
+    const result = spawnSync("git", ["check-ignore", "-q", absPath], {
+      cwd: repoRoot,
+      stdio: "ignore",
+    });
+    return result.status === 0;
+  } catch {
+    return false;
+  }
+}
+
+function parseSingleAuthor(raw: PackageAuthor): MarketplaceAuthor | undefined {
+  if (typeof raw === "string") {
+    const match = raw.match(/^([^<(]+?)(?:\s*<[^>]*>)?(?:\s*\(([^)]+)\))?\s*$/);
+    const name = match?.[1]?.trim();
+    if (!name) return undefined;
+    const url = match?.[2]?.trim();
+    return url && isHttpUrl(url) ? { name, url } : { name };
+  }
+
+  const name = raw.name?.trim();
+  if (!name) return undefined;
+  const url = raw.url?.trim();
+  return url && isHttpUrl(url) ? { name, url } : { name };
+}
+
+export function parsePackageAuthors(pkg: PackageMeta): MarketplaceAuthor[] | undefined {
+  const candidates: PackageAuthor[] = [
+    ...(pkg.author ? [pkg.author] : []),
+    ...(pkg.contributors ?? []),
+  ];
+  const seen = new Set<string>();
+  const authors: MarketplaceAuthor[] = [];
+
+  for (const item of candidates) {
+    const parsed = parseSingleAuthor(item);
+    if (!parsed || seen.has(parsed.name)) continue;
+    seen.add(parsed.name);
+    authors.push(parsed);
+  }
+
+  return authors.length > 0 ? authors : undefined;
+}
+
+function resolveLocalOrUrlPath(
+  rawValue: string | undefined,
+  viteRoot: string,
+  repoRoot: string,
+): { value?: string; absPath?: string; isUrl: boolean } {
+  if (!rawValue) return { isUrl: false };
+  if (isHttpUrl(rawValue)) return { value: rawValue, isUrl: true };
+
+  if (isAbsolute(rawValue)) {
+    return { absPath: rawValue, isUrl: false };
+  }
+
+  const fromViteRoot = resolve(viteRoot, rawValue);
+  if (existsSync(fromViteRoot)) {
+    return { absPath: fromViteRoot, isUrl: false };
+  }
+
+  const fromRepoRoot = resolve(repoRoot, rawValue);
+  if (existsSync(fromRepoRoot)) {
+    return { absPath: fromRepoRoot, isUrl: false };
+  }
+
+  return { absPath: fromViteRoot, isUrl: false };
+}
+
+function toRepoRelativePath(absPath: string, repoRoot: string, field: string): string {
+  const rel = normalizePosix(relative(repoRoot, absPath));
+  if (!rel || rel === "." || rel.startsWith("..") || isAbsolute(rel)) {
+    throw new Error(
+      `Marketplace "${field}" path "${absPath}" must be inside repository root "${repoRoot}".`,
+    );
+  }
+  return rel;
+}
+
+function findInProjectOrRepo(
+  globs: string[],
+  viteRoot: string,
+  repoRoot: string,
+): string | undefined {
+  return (
+    findFirstGlobMatch(globs, viteRoot) ??
+    (repoRoot !== viteRoot ? findFirstGlobMatch(globs, repoRoot) : undefined)
+  );
+}
+
+function resolveFieldResource(params: {
+  field: string;
+  explicit?: string;
+  detectedAbs?: string;
+  viteRoot: string;
+  repoRoot: string;
+  inMemoryBundlePaths?: Set<string>;
+  warnings: string[];
+  errors: string[];
+}): string | undefined {
+  const {
+    field,
+    explicit,
+    detectedAbs,
+    viteRoot,
+    repoRoot,
+    inMemoryBundlePaths,
+    warnings,
+    errors,
+  } = params;
+
+  const resolved = explicit
+    ? resolveLocalOrUrlPath(explicit, viteRoot, repoRoot)
+    : detectedAbs
+      ? { absPath: detectedAbs, isUrl: false }
+      : undefined;
+
+  if (!resolved) {
+    errors.push(`Missing required Marketplace field "${field}".`);
+    return undefined;
+  }
+
+  if (resolved.isUrl) {
+    return resolved.value;
+  }
+
+  const absPath = resolved.absPath;
+  if (!absPath) {
+    errors.push(`Missing required Marketplace field "${field}".`);
+    return undefined;
+  }
+
+  const isInMemory = inMemoryBundlePaths?.has(absPath) ?? false;
+  if (!isInMemory && !existsSync(absPath)) {
+    errors.push(`Marketplace "${field}" file not found: ${absPath}`);
+    return undefined;
+  }
+
+  try {
+    const relPath = toRepoRelativePath(absPath, repoRoot, field);
+    if (isGitIgnored(absPath, repoRoot)) {
+      warnings.push(
+        `Marketplace "${field}" (${relPath}) is currently matched by .gitignore. Ensure it is committed (or published on a release/dist branch) so Spicetify Marketplace can fetch it.`,
+      );
+    }
+    return relPath;
+  } catch (err) {
+    errors.push(err instanceof Error ? err.message : String(err));
+    return undefined;
+  }
+}
+
+function formatValiIssues(issues: v.BaseIssue<unknown>[], prefix = ""): string[] {
+  return issues.map((issue) => {
+    const issuePath =
+      issue.path
+        ?.map((p) => String(p.key))
+        .filter(Boolean)
+        .join(".") || "manifest";
+    const fullPath = prefix ? `${prefix}.${issuePath}` : issuePath;
+    return `${fullPath}: ${issue.message}`;
+  });
+}
+
+function normalizeExtensionName(rawName: string): string {
+  return rawName.replace(/\.(?:[cm]?js)$/i, "");
+}
+
+function resolveDefaultBuiltExtension(
+  cfg: ResolvedSpicetifyConfig,
+  outDirAbs: string,
+): string | undefined {
+  const slug = urlSlugify(getEnName(cfg.name));
+  const { ext } = getOutputFormatInfo(cfg.format);
+  const preferred = resolve(outDirAbs, `${slug}.${ext}`);
+  if (existsSync(preferred)) return preferred;
+
+  const fallbackExt = ext === "mjs" ? "js" : "mjs";
+  const fallback = resolve(outDirAbs, `${slug}.${fallbackExt}`);
+  return existsSync(fallback) ? fallback : preferred;
+}
+
+function resolveDefaultBuiltThemeAsset(fileName: string, outDirAbs: string): string | undefined {
+  const candidate = resolve(outDirAbs, fileName);
+  return existsSync(candidate) ? candidate : undefined;
+}
+
+export function resolveMarketplaceManifestPath(
+  viteRoot: string,
+  repoRoot: string,
+  opts?: ResolvedMarketplaceOptions,
+): string {
+  if (!opts?.outFile) {
+    return resolve(repoRoot, "manifest.json");
+  }
+  return resolve(viteRoot, opts.outFile);
+}
+
+function normalizeBaseUrl(rawBaseUrl: string | undefined, errors: string[]): string | undefined {
+  if (!rawBaseUrl) return undefined;
+  const trimmed = rawBaseUrl.trim();
+  const checked = v.safeParse(MarketplaceIncludeUrlSchema, trimmed);
+  if (!checked.success) {
+    errors.push(...formatValiIssues(checked.issues, "baseUrl"));
+    return undefined;
+  }
+  return checked.output.replace(/\/+$/, "");
+}
+
+function warnWrongTypeFields(
+  type: ResolvedSpicetifyConfig["type"],
+  opts: ResolvedMarketplaceOptions | undefined,
+  warnings: string[],
+) {
+  if (!opts) return;
+  if (type !== "extension" && opts.main) {
+    warnings.push(`Ignoring marketplace.main for "${type}" project.`);
+  }
+  if (type !== "theme") {
+    if (opts.usercss) warnings.push(`Ignoring marketplace.usercss for "${type}" project.`);
+    if (opts.schemes) warnings.push(`Ignoring marketplace.schemes for "${type}" project.`);
+    if (opts.include && opts.include.length > 0) {
+      warnings.push(`Ignoring marketplace.include for "${type}" project.`);
+    }
+  }
+}
+
+type MarketplaceResolveContext = {
+  input: ResolveMarketplaceInput;
+  repoRoot: string;
+  outDirAbs: string;
+  hostedBaseUrl?: string;
+  warnings: string[];
+  errors: string[];
+};
+
+const SCHEMA_BY_TYPE = {
+  extension: MarketplaceExtensionManifestSchema,
+  theme: MarketplaceThemeManifestSchema,
+  "custom-app": MarketplaceCustomAppManifestSchema,
+} as const;
+
+function resolveBuiltOrHostedField(
+  ctx: MarketplaceResolveContext,
+  field: string,
+  explicit: string | undefined,
+  detectedAbs: string | undefined,
+): string | undefined {
+  const { input, repoRoot, hostedBaseUrl, warnings, errors } = ctx;
+  const hostedUrl =
+    !explicit && hostedBaseUrl && detectedAbs
+      ? `${hostedBaseUrl}/${basename(detectedAbs)}`
+      : undefined;
+
+  return resolveFieldResource({
+    field,
+    explicit: explicit ?? hostedUrl,
+    detectedAbs: explicit || hostedUrl ? undefined : detectedAbs,
+    viteRoot: input.viteRoot,
+    repoRoot,
+    inMemoryBundlePaths: input.inMemoryBundlePaths,
+    warnings,
+    errors,
+  });
+}
+
+function resolveMarketplaceDescription(
+  explicit: string | undefined,
+  pkg: PackageMeta,
+  rootPkg: PackageMeta | undefined,
+  warnings: string[],
+  errors: string[],
+): string | undefined {
+  const description = (explicit ?? pkg.description ?? rootPkg?.description)?.trim();
+  if (!description) {
+    errors.push(
+      'Missing required Marketplace field "description". Set marketplace.description or package.json "description".',
+    );
+    return undefined;
+  }
+  if (PLACEHOLDER_DESCRIPTION_RE.test(description)) {
+    warnings.push(
+      'Using default template "description" from package.json. Update it before publishing to Marketplace.',
+    );
+  }
+  return description;
+}
+
+function resolveMarketplaceBranch(
+  branchOpt: string | boolean | undefined,
+  repoRoot: string,
+): string | undefined {
+  if (typeof branchOpt === "string") return branchOpt;
+  return branchOpt === true ? detectGitBranch(repoRoot) : undefined;
+}
+
+function resolveMarketplaceTags(
+  explicitTags: string[] | undefined,
+  pkg: PackageMeta,
+  rootPkg: PackageMeta | undefined,
+): string[] | undefined {
+  const rawTags = explicitTags ?? pkg.keywords ?? rootPkg?.keywords;
+  const tags = rawTags?.map((t) => t.trim()).filter(Boolean);
+  return tags && tags.length > 0 ? tags : undefined;
+}
+
+function resolveCommonMarketplaceFields(ctx: MarketplaceResolveContext): Record<string, unknown> {
+  const { input, repoRoot, warnings, errors } = ctx;
+  const { config, viteRoot } = input;
+  const opts = config.marketplace;
+  const pkg = getPackageMeta(viteRoot);
+  const rootPkg = repoRoot !== viteRoot ? getPackageMeta(repoRoot) : undefined;
+
+  const rawName = opts?.name ?? getEnName(config.name);
+  const name = config.type === "extension" ? normalizeExtensionName(rawName) : rawName;
+  const description = resolveMarketplaceDescription(
+    opts?.description,
+    pkg,
+    rootPkg,
+    warnings,
+    errors,
+  );
+
+  const detectResource = (field: string, explicit: string | undefined, globs: string[]) =>
+    resolveFieldResource({
+      field,
+      explicit,
+      detectedAbs: explicit ? undefined : findInProjectOrRepo(globs, viteRoot, repoRoot),
+      viteRoot,
+      repoRoot,
+      warnings,
+      errors,
+    });
+
+  const preview = detectResource("preview", opts?.preview, PREVIEW_GLOBS);
+  const readme = detectResource("readme", opts?.readme, README_GLOBS);
+  const branch = resolveMarketplaceBranch(opts?.branch, repoRoot);
+  const authors =
+    opts?.authors ??
+    parsePackageAuthors(pkg) ??
+    (rootPkg ? parsePackageAuthors(rootPkg) : undefined);
+  const tags = resolveMarketplaceTags(opts?.tags, pkg, rootPkg);
+
+  return {
+    name,
+    description,
+    preview,
+    readme,
+    ...(branch ? { branch } : {}),
+    ...(authors && authors.length > 0 ? { authors } : {}),
+    ...(tags ? { tags } : {}),
+  };
+}
+
+function resolveThemeIncludeUrls(
+  ctx: MarketplaceResolveContext,
+  config: Extract<ResolvedSpicetifyConfig, { type: "theme" }>,
+): string[] | undefined {
+  const { ext } = getOutputFormatInfo(config.format);
+  const builtThemeJs =
+    ctx.input.builtThemeJsPath ?? resolveDefaultBuiltThemeAsset(`theme.${ext}`, ctx.outDirAbs);
+  const explicitInclude = config.marketplace?.include;
+
+  if (explicitInclude && explicitInclude.length > 0) {
+    return explicitInclude;
+  }
+  if (ctx.hostedBaseUrl) {
+    const fileName = builtThemeJs ? basename(builtThemeJs) : `theme.${ext}`;
+    return [`${ctx.hostedBaseUrl}/${fileName}`];
+  }
+  if (builtThemeJs) {
+    ctx.warnings.push(
+      `Theme builds a JS bundle (theme.${ext}) while marketplace.include is empty. Set marketplace.baseUrl or marketplace.include to a hosted URL (GitHub Pages/CDN; GitHub RAW links do not work).`,
+    );
+  }
+  return undefined;
+}
+
+function resolveThemeMarketplaceFields(
+  ctx: MarketplaceResolveContext,
+  candidate: Record<string, unknown>,
+): void {
+  const { input, repoRoot, outDirAbs, warnings, errors } = ctx;
+  const { config, viteRoot } = input;
+  if (config.type !== "theme") return;
+  const opts = config.marketplace;
+
+  candidate.usercss = resolveBuiltOrHostedField(
+    ctx,
+    "usercss",
+    opts?.usercss,
+    input.builtUserCssPath ?? resolve(outDirAbs, "user.css"),
+  );
+
+  const detectedSchemes =
+    config.schemes ?? findInProjectOrRepo(THEME_SCHEMES_GLOBS, viteRoot, repoRoot);
+  candidate.schemes = resolveFieldResource({
+    field: "schemes",
+    explicit: opts?.schemes,
+    detectedAbs: opts?.schemes ? undefined : detectedSchemes,
+    viteRoot,
+    repoRoot,
+    warnings,
+    errors,
+  });
+
+  const resolvedInclude = resolveThemeIncludeUrls(ctx, config);
+  if (resolvedInclude) {
+    candidate.include = resolvedInclude;
+  }
+}
+
+export function resolveMarketplaceEntry(input: ResolveMarketplaceInput): ResolveMarketplaceResult {
+  const { config, viteRoot } = input;
+  const opts = config.marketplace;
+  const repoRoot = resolveRepoRoot(viteRoot, opts?.rootDir);
+  const outDirAbs = input.outDir
+    ? resolve(viteRoot, input.outDir)
+    : (config.outDir ?? resolve(viteRoot, "dist"));
+  const outFileAbs = resolveMarketplaceManifestPath(viteRoot, repoRoot, opts);
+
+  const warnings: string[] = [];
+  const errors: string[] = [];
+
+  warnWrongTypeFields(config.type, opts, warnings);
+  const hostedBaseUrl = normalizeBaseUrl(opts?.baseUrl, errors);
+  const ctx: MarketplaceResolveContext = {
+    input,
+    repoRoot,
+    outDirAbs,
+    hostedBaseUrl,
+    warnings,
+    errors,
+  };
+
+  const baseCandidate = resolveCommonMarketplaceFields(ctx);
+  if (config.type === "extension") {
+    baseCandidate.main = resolveBuiltOrHostedField(
+      ctx,
+      "main",
+      opts?.main,
+      input.builtMainPath ?? resolveDefaultBuiltExtension(config, outDirAbs),
+    );
+  } else if (config.type === "theme") {
+    resolveThemeMarketplaceFields(ctx, baseCandidate);
+  }
+
+  if (errors.length > 0) {
+    return { outFileAbs, repoRoot, warnings, errors };
+  }
+
+  const parsed = v.safeParse(SCHEMA_BY_TYPE[config.type], baseCandidate);
+  if (!parsed.success) {
+    return {
+      outFileAbs,
+      repoRoot,
+      warnings,
+      errors: formatValiIssues(parsed.issues),
+    };
+  }
+
+  return {
+    entry: parsed.output,
+    outFileAbs,
+    repoRoot,
+    warnings,
+    errors,
+  };
+}
+
+function upsertEntry(entries: MarketplaceManifestEntry[], next: MarketplaceManifestEntry) {
+  const index = entries.findIndex((item) => item.name === next.name);
+  if (index >= 0) {
+    entries[index] = next;
+  } else {
+    entries.push(next);
+  }
+}
+
+export function composeManifestDocument(
+  entry: MarketplaceManifestEntry,
+  outFileAbs: string,
+  options?: { mode?: MarketplaceManifestMode; extraEntries?: MarketplaceManifestEntry[] },
+): MarketplaceManifestFile {
+  const mode = options?.mode ?? "single";
+  const extraEntries = options?.extraEntries ?? [];
+  const entries: MarketplaceManifestEntry[] = [];
+
+  if (mode === "merge" && existsSync(outFileAbs)) {
+    const raw = readFileSync(outFileAbs, "utf8");
+    const parsed = JSON.parse(raw) as unknown;
+    const existingList = Array.isArray(parsed) ? parsed : [parsed];
+    for (const item of existingList) {
+      const checked = parseMarketplaceEntry(item);
+      if (!checked.success) {
+        throw new Error(
+          `Existing manifest at "${outFileAbs}" contains an invalid entry:\n${formatValiIssues(checked.issues).join("\n")}`,
+        );
+      }
+      entries.push(checked.output);
+    }
+  }
+
+  upsertEntry(entries, entry);
+  for (const extra of extraEntries) {
+    upsertEntry(entries, extra);
+  }
+
+  return entries.length === 1 ? entries[0]! : entries;
+}
+
+export function serializeManifestDocument(doc: MarketplaceManifestFile): string {
+  return `${JSON.stringify(doc, null, 2)}\n`;
+}
+
+export function validateMarketplaceManifestFile(
+  manifestPath: string,
+  repoRootOverride?: string,
+): MarketplaceValidationResult {
+  const absManifest = resolve(manifestPath);
+  const repoRoot = resolveRepoRoot(dirname(absManifest), repoRootOverride);
+  const errors: string[] = [];
+  const warnings: string[] = [];
+
+  if (!existsSync(absManifest)) {
+    return {
+      valid: false,
+      entriesCount: 0,
+      errors: [`Manifest file not found: ${absManifest}`],
+      warnings,
+    };
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(readFileSync(absManifest, "utf8")) as unknown;
+  } catch (err) {
+    return {
+      valid: false,
+      entriesCount: 0,
+      errors: [
+        `Invalid JSON in ${absManifest}: ${err instanceof Error ? err.message : String(err)}`,
+      ],
+      warnings,
+    };
+  }
+
+  const rawEntries = Array.isArray(parsed) ? parsed : [parsed];
+  if (rawEntries.length === 0) {
+    return {
+      valid: false,
+      entriesCount: 0,
+      errors: ["Manifest array must contain at least one entry."],
+      warnings,
+    };
+  }
+
+  rawEntries.forEach((rawEntry, index) => {
+    const prefix = Array.isArray(parsed) ? `[${index}]` : "";
+    const result = parseMarketplaceEntry(rawEntry);
+    if (!result.success) {
+      errors.push(...formatValiIssues(result.issues, prefix));
+      return;
+    }
+
+    const entry: MarketplaceManifestEntry = result.output;
+    const resourceFields: Array<[string, string | undefined]> = [
+      ["preview", entry.preview],
+      ["readme", entry.readme],
+      ["main", "main" in entry ? entry.main : undefined],
+      ["usercss", "usercss" in entry ? entry.usercss : undefined],
+      ["schemes", "schemes" in entry ? entry.schemes : undefined],
+    ];
+
+    for (const [field, value] of resourceFields) {
+      if (!value || isHttpUrl(value)) continue;
+      const absTarget = resolve(repoRoot, value);
+      const label = prefix ? `${prefix}.${field}` : field;
+      if (!existsSync(absTarget)) {
+        errors.push(`${label}: referenced file "${value}" does not exist at ${absTarget}`);
+      } else if (isGitIgnored(absTarget, repoRoot)) {
+        warnings.push(
+          `${label}: "${value}" is matched by .gitignore and will not be available on GitHub unless published.`,
+        );
+      }
+    }
+  });
+
+  return {
+    valid: errors.length === 0,
+    entriesCount: rawEntries.length,
+    errors,
+    warnings,
+  };
+}
+
+export function writeMarketplaceManifestFile(
+  outFileAbs: string,
+  doc: MarketplaceManifestFile,
+): string {
+  const content = serializeManifestDocument(doc);
+  mkdirp(dirname(outFileAbs));
+  writeFileSync(outFileAbs, content, "utf8");
+  return content;
+}
+
+export type GenerateMarketplaceManifestOptions = {
+  config: ResolvedSpicetifyConfig;
+  viteRoot: string;
+  outDir?: string;
+  write?: boolean;
+};
+
+export type GenerateMarketplaceManifestResult = {
+  manifest?: MarketplaceManifestFile;
+  content?: string;
+  outFileAbs: string;
+  repoRoot: string;
+  warnings: string[];
+  errors: string[];
+};
+
+export function generateMarketplaceManifest(
+  options: GenerateMarketplaceManifestOptions,
+): GenerateMarketplaceManifestResult {
+  const resolved = resolveMarketplaceEntry({
+    config: options.config,
+    viteRoot: options.viteRoot,
+    outDir: options.outDir,
+  });
+
+  if (resolved.errors.length > 0 || !resolved.entry) {
+    return {
+      outFileAbs: resolved.outFileAbs,
+      repoRoot: resolved.repoRoot,
+      warnings: resolved.warnings,
+      errors: resolved.errors,
+    };
+  }
+
+  const doc = composeManifestDocument(resolved.entry, resolved.outFileAbs, {
+    mode: options.config.marketplace?.mode,
+    extraEntries: options.config.marketplace?.entries,
+  });
+  const content =
+    options.write === false
+      ? serializeManifestDocument(doc)
+      : writeMarketplaceManifestFile(resolved.outFileAbs, doc);
+
+  return {
+    manifest: doc,
+    content,
+    outFileAbs: resolved.outFileAbs,
+    repoRoot: resolved.repoRoot,
+    warnings: resolved.warnings,
+    errors: [],
+  };
+}

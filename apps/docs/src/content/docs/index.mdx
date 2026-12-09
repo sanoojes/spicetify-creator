@@ -1,0 +1,45 @@
+---
+title: "@spicemod/creator"
+description: CLI and Vite 8 plugin for Spicetify extensions, themes, and custom apps.
+template: splash
+hero:
+  layout: centered
+  announcement:
+    text: "1.0.0-beta.0"
+    link: /changelog/
+  tagline: Build Spicetify extensions, themes, and custom apps.
+  actions:
+    - text: Get Started
+      link: /getting-started/
+      icon: right-arrow
+    - text: GitHub
+      link: https://github.com/sanoojes/spicetify-creator
+      icon: github
+      variant: secondary
+---
+
+import "../../styles/hero.css";
+import { CardGrid, LinkCard } from "@astrojs/starlight/components";
+
+<CardGrid>
+  <LinkCard
+    title="Getting Started"
+    description="Scaffold a project and start the Vite dev server."
+    href="/getting-started/"
+  />
+  <LinkCard
+    title="Extensions"
+    description="Startup scripts (.mjs or .js) with Spicetify React externals."
+    href="/guides/extensions/"
+  />
+  <LinkCard
+    title="Themes"
+    description="Paired theme.mjs/theme.js and user.css builds with CSS HMR."
+    href="/guides/themes/"
+  />
+  <LinkCard
+    title="Custom Apps"
+    description="Chunked index.js, style.css, manifest.json, and optional startup extension."
+    href="/guides/custom-apps/"
+  />
+</CardGrid>

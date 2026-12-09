@@ -1,0 +1,107 @@
+---
+title: Project Structure
+description: "Default scaffold layout, #/* subpath imports, and Spicetify types."
+---
+
+import { FileTree, TabItem, Tabs } from "@astrojs/starlight/components";
+
+The scaffolded layout is only a starting point. You can use any folder structure and configure `entry` (and `icon` for custom apps) in `vite.config.ts`.
+
+## Default Scaffold
+
+### Extension & Theme
+
+<FileTree>
+
+- src/
+  - app.css
+  - app.tsx
+  - color.ini (themes only)
+  - components/
+    - Onboarding.tsx
+  - types/
+    - spicetify.d.ts
+- package.json
+- README.md
+- tsconfig.json / tsconfig.app.json / tsconfig.node.json (or jsconfig.json in JS)
+- .oxlintrc.json / biome.json / eslint.config.\* (based on selected linter)
+- vite.config.ts (or vite.config.js)
+
+</FileTree>
+
+### Custom App
+
+<FileTree>
+
+- src/
+  - css/
+    - app.module.css
+  - components/
+    - Onboarding.tsx
+  - extension/
+    - app.css
+    - index.tsx
+  - types/
+    - spicetify.d.ts
+  - app.tsx
+  - icon.svg
+  - icon-active.svg
+- package.json
+- README.md
+- tsconfig.json / tsconfig.app.json / tsconfig.node.json (or jsconfig.json in JS)
+- .oxlintrc.json / biome.json / eslint.config.\* (based on selected linter)
+- vite.config.ts (or vite.config.js)
+
+</FileTree>
+
+## Subpath Imports (`#/*`)
+
+Templates map `#/*` to `./src/*` via `package.json` `imports` and `tsconfig.app.json` (`jsconfig.json` in JS):
+
+```json title="package.json"
+{
+  "imports": {
+    "#/*": "./src/*"
+  }
+}
+```
+
+```ts
+import "#/app.css";
+import Onboarding from "#/components/Onboarding";
+```
+
+## Spicetify Types
+
+Run `update-types` to download Spicetify's TypeScript declarations (`spicetify/cli` `globals.d.ts`) into `src/types/spicetify.d.ts` and map `Spicetify.React*` to your installed React types:
+
+<Tabs syncKey="pkg">
+  <TabItem label="npm">
+
+```sh
+npm run update-types
+```
+
+  </TabItem>
+  <TabItem label="pnpm">
+
+```sh
+pnpm update-types
+```
+
+  </TabItem>
+  <TabItem label="yarn">
+
+```sh
+yarn update-types
+```
+
+  </TabItem>
+  <TabItem label="bun">
+
+```sh
+bun run update-types
+```
+
+  </TabItem>
+</Tabs>

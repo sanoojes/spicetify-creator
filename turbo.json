@@ -1,0 +1,35 @@
+{
+  "$schema": "https://turborepo.dev/schema.json",
+  "ui": "tui",
+  "globalDependencies": [".oxfmtrc.json", ".oxlintrc.json"],
+  "tasks": {
+    "build": {
+      "dependsOn": ["^build"],
+      "outputs": ["dist/**", "src/create/dist/**"]
+    },
+    "typecheck": {
+      "dependsOn": ["^build"],
+      "outputs": []
+    },
+    "test": {
+      "dependsOn": ["@spicemod/creator#build"],
+      "outputs": ["coverage/**"]
+    },
+    "dev": {
+      "cache": false,
+      "persistent": true
+    },
+    "//#fmt": {
+      "cache": false
+    },
+    "//#fmt:check": {
+      "outputs": []
+    },
+    "//#lint": {
+      "outputs": []
+    },
+    "//#lint:fix": {
+      "cache": false
+    }
+  }
+}

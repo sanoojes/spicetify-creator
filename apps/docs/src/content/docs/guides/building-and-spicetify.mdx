@@ -1,0 +1,126 @@
+---
+title: Building & Spicetify
+description: Configure vite build, automatic Spicetify directory copy, spicetify apply, and CI builds.
+---
+
+import { Aside, TabItem, Tabs } from "@astrojs/starlight/components";
+
+Projects use standard Vite CLI scripts (`vite dev` and `vite build`) configured through `@spicemod/creator/vite`.
+
+## Production Builds
+
+<Tabs syncKey="pkg">
+  <TabItem label="npm">
+
+```sh
+npm run build
+```
+
+  </TabItem>
+  <TabItem label="pnpm">
+
+```sh
+pnpm build
+```
+
+  </TabItem>
+  <TabItem label="yarn">
+
+```sh
+yarn build
+```
+
+  </TabItem>
+  <TabItem label="bun">
+
+```sh
+bun run build
+```
+
+  </TabItem>
+</Tabs>
+
+Output lands in `dist/` (or custom `outDir`):
+
+- **Extension**: `<slug>.mjs` (or `<slug>.js` for `format: "cjs"`)
+- **Theme**: `theme.mjs` (or `theme.js`) + `user.css` + `color.ini` (when present)
+- **Custom App**: `index.js` + `style.css` (if styled) + `extension.mjs`/`extension.js` (if present) + `manifest.json`
+
+## `copy` vs `apply`
+
+Control how builds interact with your local Spicetify installation:
+
+| Option  | Default | Effect During `vite build`                                                                        |
+| ------- | ------- | ------------------------------------------------------------------------------------------------- |
+| `copy`  | `true`  | Copies bundle outputs into `<spicetify-data>/Extensions`, `Themes/<slug>`, or `CustomApps/<slug>` |
+| `apply` | `false` | Runs `spicetify config ...` and `spicetify apply` after build (once per watch session)            |
+
+Enable automatic apply in `vite.config.ts` when testing local production builds, or keep `apply: false` and use `sc preview`:
+
+```ts title="vite.config.ts"
+import { defineConfig } from "vite";
+import { spicetify } from "@spicemod/creator/vite";
+
+export default defineConfig({
+  plugins: [
+    spicetify({
+      type: "extension",
+      apply: true,
+    }),
+  ],
+});
+```
+
+## Preview
+
+Previewing a Spicetify build copies the built bundle from `dist/` (or `outDir`) to Spicetify and runs `spicetify apply` locally instead of starting an HTTP preview server:
+
+<Tabs syncKey="pkg">
+  <TabItem label="npm">
+
+```sh
+npm run preview
+```
+
+  </TabItem>
+  <TabItem label="pnpm">
+
+```sh
+pnpm preview
+```
+
+  </TabItem>
+  <TabItem label="yarn">
+
+```sh
+yarn preview
+```
+
+  </TabItem>
+  <TabItem label="bun">
+
+```sh
+bun run preview
+```
+
+  </TabItem>
+</Tabs>
+
+You can also run `sc preview` directly on an existing build (or pass `-b, --build` to build first; scaffolded projects wire `"preview": "sc preview --build"` and `"preview:clear": "sc preview --clear"`). `sc preview` backs up your previous Spicetify files and settings so you can revert cleanly anytime with `sc preview --clear` (or `sc preview --clear --all`).
+
+<Aside type="note">
+  `sc preview` always copies and applies the production build even when `vite.config` sets `copy:
+  false` or `apply: false`.
+</Aside>
+
+## CI & Offline Builds
+
+<Aside type="tip">
+  When `SPICETIFY_SKIP=true` or `CI=true` is set, all Spicetify config reads, copies, and `spicetify
+  apply` calls are skipped automatically. Missing `spicetify` binaries during `vite build` also log
+  a warning and skip copy/apply without failing the build.
+</Aside>
+
+## Marketplace
+
+Enable `marketplace: true` in `spicetify()` (or run `sc manifest`) to generate and validate your repository root `manifest.json` for Spicetify Marketplace. See the [Publishing to Marketplace](/guides/publishing-to-marketplace/) guide for details.

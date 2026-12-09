@@ -1,0 +1,58 @@
+---
+title: Extensions
+description: Build Spicetify extensions with ESM or IIFE output and React external globals.
+---
+
+Extensions run once at Spotify startup across the client UI.
+
+## Entry Resolution
+
+When `entry` is omitted in `spicetify({ type: "extension" })`, `@spicemod/creator` resolves the first existing file matching:
+
+- `src/app.{ts,tsx,js,jsx,mts,mjs,cts,cjs}`
+- `src/index.{ts,tsx,js,jsx,mts,mjs,cts,cjs}`
+- `extension/app.*`, `src/extension/app.*`, `extension/index.*`, `src/extension/index.*`
+
+## Output Formats
+
+Configure `format` in `vite.config.ts`:
+
+| Format            | Output File  | Rollup/Rolldown Format |
+| ----------------- | ------------ | ---------------------- |
+| `"esm"` (default) | `<slug>.mjs` | ES module (`es`)       |
+| `"cjs"`           | `<slug>.js`  | IIFE (`iife`)          |
+
+`<slug>` is derived from `name` (falling back to `package.json` `name`, then directory name).
+
+```ts title="vite.config.ts"
+import { defineConfig } from "vite";
+import { spicetify } from "@spicemod/creator/vite";
+
+export default defineConfig({
+  plugins: [
+    spicetify({
+      type: "extension",
+      format: "esm",
+      apply: true,
+    }),
+  ],
+});
+```
+
+When `copy: true` (default), `vite build` copies outputs into `<spicetify-data>/Extensions/`. When `apply: true`, it runs `spicetify config extensions <slug>.<mjs|js>` and `spicetify apply`.
+
+## React & External Globals
+
+`react` mode activates automatically when `react` exists in `package.json` (`dependencies`, `devDependencies`, or `peerDependencies`) or an entry file ends with `.tsx` / `.jsx`. Set `react: false` to disable.
+
+Default `SPICETIFY_EXTERNALS` mappings injected in `vite dev` and `vite build`:
+
+| Package             | Global                     |
+| ------------------- | -------------------------- |
+| `react`             | `Spicetify.React`          |
+| `react-dom`         | `Spicetify.ReactDOM`       |
+| `react-dom/client`  | `Spicetify.ReactDOM`       |
+| `react-dom/server`  | `Spicetify.ReactDOMServer` |
+| `react/jsx-runtime` | `Spicetify.ReactJSX`       |
+
+Extend or override these mappings via `externals` in `spicetify()` (see [Vite Plugin API](/reference/vite-plugin/)).

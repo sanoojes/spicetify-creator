@@ -1,0 +1,88 @@
+---
+title: CLI Commands
+description: Complete CLI command and flag reference for sc / spicemod-creator.
+---
+
+import { Badge } from "@astrojs/starlight/components";
+
+`@spicemod/creator` exposes two equivalent binaries: `sc` and `spicemod-creator`.
+
+Global flags: `-V, --version`, `-h, --help`, `-d, --debug`, `-q, --quiet`, and `--no-color`.
+
+## `sc create [path]`
+
+<Badge text="Alias: sc init [path]" variant="note" />
+
+Scaffolds a new Spicetify project. With `-y, --yes`, defaults are `./`, `extension`, `react`, `ts`, `oxlint`, detected package manager, `git init`, dependency install, and slugified folder name. Non-TTY stdin or `--no-input` requires `-y, --yes`.
+
+| Flag                             | Description                                           | Choices                             |
+| -------------------------------- | ----------------------------------------------------- | ----------------------------------- |
+| `[path]`                         | Target directory (optional)                           | Any path                            |
+| `-n, --name <name>`              | Package name (lowercase, URL-friendly)                | String                              |
+| `-y, --yes`                      | Accept defaults without prompts                       | Boolean                             |
+| `--no-input`                     | Disable interactive prompts (requires `-y, --yes`)    | Boolean                             |
+| `-t, --type <name>`              | Project template type                                 | `extension`, `theme`, `custom-app`  |
+| `--language <lang>`              | Source language                                       | `ts`, `js`                          |
+| `--framework <name>`             | UI framework (`vanilla` unavailable for `custom-app`) | `react`, `vanilla`                  |
+| `--linter <name>`                | Linter/formatter config                               | `biome`, `eslint`, `oxlint`, `none` |
+| `--pm, --package-manager <name>` | Package manager for install and instructions          | `npm`, `pnpm`, `yarn`, `bun`        |
+| `--no-git`                       | Skip `git init`                                       | Boolean                             |
+| `--no-install`                   | Skip installing dependencies                          | Boolean                             |
+| `--no-dir-check`                 | Skip prompt if target folder is non-empty             | Boolean                             |
+
+## `sc update-types`
+
+Downloads `https://raw.githubusercontent.com/spicetify/cli/main/globals.d.ts` into `./src/types/spicetify.d.ts` and maps `Spicetify.React`, `Spicetify.ReactDOM`, `Spicetify.ReactJSX`, and `Spicetify.ReactDOMServer` to your React type definitions.
+
+Sets exit code `1` if downloading fails.
+
+## `sc clean-spicetify`
+
+<Badge text="Alias: sc clean-spice" variant="note" />
+
+Removes temporary HMR artifacts (extension helpers, theme dev loaders, and custom-app dev loaders) from Spicetify config and runs `spicetify apply` when artifacts are found.
+
+Without `--all`, must be run in a project root with `vite.config` (removes that project's helper extension `sc-<appname>[-<port>].js`, theme dev loader `<slug>[-<port>]`, or custom-app dev loader `<slug>[-<port>]`).
+
+| Flag        | Description                                                                                                                            |
+| ----------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `-a, --all` | Remove all Spicemod Creator extension helpers (`sc-*.js`), marked theme dev loaders, and marked custom-app loaders (restoring backups) |
+
+## `sc manifest`
+
+Generates or validates the Spicetify Marketplace `manifest.json` in the repository root using your `vite.config` (when present), `package.json`, and project assets.
+
+| Flag                   | Description                                                                            |
+| ---------------------- | -------------------------------------------------------------------------------------- |
+| `-c, --check`          | Validate an existing `manifest.json` schema and referenced local files without writing |
+| `-f, --file <path>`    | Target `manifest.json` path (defaults to `<repoRoot>/manifest.json`)                   |
+| `-t, --type <name>`    | Project type (`extension`, `theme`, `custom-app`) when no `vite.config` is present     |
+| `--name <name>`        | Override Marketplace entry name                                                        |
+| `--description <text>` | Override Marketplace description                                                       |
+| `--preview <path>`     | Override preview image path or URL                                                     |
+| `--main <path>`        | Override extension main `.js` path or URL                                              |
+| `--usercss <path>`     | Override theme `user.css` path or URL                                                  |
+| `--schemes <path>`     | Override theme `color.ini` path or URL                                                 |
+| `--readme <path>`      | Override README path or URL                                                            |
+| `--branch [name]`      | Set branch name (auto-detects current Git branch when passed without value)            |
+| `--tag <tags...>`      | Tags to show along with the Marketplace card                                           |
+| `--include <urls...>`  | Extension URLs to include with a theme                                                 |
+| `--base-url <url>`     | Hosted base URL (e.g. GitHub Pages `/spice` subpath) for built files                   |
+| `--merge`              | Merge into existing `manifest.json` as an array entry                                  |
+| `--dry-run`            | Print generated `manifest.json` to `stdout` without writing (warnings go to `stderr`)  |
+
+## `sc preview [root]`
+
+Backs up existing Spicetify files and settings, copies production build artifacts from `outDir` (`dist` by default) into Spicetify's `Extensions`, `Themes`, or `CustomApps` directory, cleans stale dev HMR loaders, configures Spicetify, and runs `spicetify apply` (even when `copy: false` or `apply: false` is set in `vite.config`). Pass `--clear` (or `--remove`) to revert the preview and restore previous settings.
+
+| Flag                    | Description                                                       |
+| ----------------------- | ----------------------------------------------------------------- |
+| `[root]`                | Project root directory (defaults to current working directory)    |
+| `-b, --build`           | Run `vite build` before previewing                                |
+| `--out-dir <dir>`       | Override build output directory (`--outDir <dir>` also accepted)  |
+| `-c, --config <file>`   | Use specified Vite config file                                    |
+| `-m, --mode <mode>`     | Set Vite env mode (default: `"production"`)                       |
+| `--color-scheme <name>` | Override theme `color_scheme` when applying                       |
+| `--clear`               | Remove an applied preview and restore previous Spicetify settings |
+| `--remove`              | Alias for `--clear`                                               |
+| `-a, --all`             | Remove all active previews (use with `--clear`)                   |

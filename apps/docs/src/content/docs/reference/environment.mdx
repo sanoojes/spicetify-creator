@@ -1,0 +1,132 @@
+---
+title: Environment
+description: Environment variables and common fixes for @spicemod/creator.
+---
+
+import { Tabs, TabItem } from "@astrojs/starlight/components";
+
+## Environment Variables
+
+Loaded automatically via `dotenv`:
+
+| Variable         | Effect                                                                                         |
+| ---------------- | ---------------------------------------------------------------------------------------------- |
+| `SPICETIFY_BIN`  | Override Spicetify CLI binary path (defaults to `"spicetify"`)                                 |
+| `SPICETIFY_SKIP` | Set `"true"` to skip all Spicetify config reads, file copies, HMR injection, and `apply` calls |
+| `CI`             | Any truthy value enables `SPICETIFY_SKIP` behavior automatically                               |
+| `IS_DEV`         | Set `"true"` to enable verbose debug logging (same as `-d, --debug`)                           |
+| `QUIET`          | Set `"true"` to suppress non-essential CLI output (same as `-q, --quiet` or `SC_QUIET`)        |
+| `NO_COLOR`       | Any non-empty value disables ANSI terminal colors (same as `--no-color`)                       |
+| `FORCE_COLOR`    | Force ANSI color output even when `stdout` is not a TTY                                        |
+| `NO_CLEAR`       | Set `"true"` to preserve terminal output                                                       |
+
+## Troubleshooting
+
+### `Failed to update Spicetify types` during `create`
+
+`sc create` fetches `globals.d.ts` from GitHub. If network access fails, project files are still created. Run:
+
+<Tabs syncKey="pkg">
+  <TabItem label="npm">
+
+```sh
+npm run update-types
+```
+
+  </TabItem>
+  <TabItem label="pnpm">
+
+```sh
+pnpm update-types
+```
+
+  </TabItem>
+  <TabItem label="yarn">
+
+```sh
+yarn update-types
+```
+
+  </TabItem>
+  <TabItem label="bun">
+
+```sh
+bun run update-types
+```
+
+  </TabItem>
+</Tabs>
+
+### `TypeError: Cannot read properties of undefined (reading 'jsx')`
+
+Usually caused by stale HMR helpers injected by an older version, or custom script executing before Spicetify initializes `Spicetify.ReactJSX`. Remove old helpers and restart dev:
+
+<Tabs syncKey="pkg">
+  <TabItem label="npm">
+
+```sh
+npm run clean-spice && npm run dev
+```
+
+  </TabItem>
+  <TabItem label="pnpm">
+
+```sh
+pnpm clean-spice && pnpm dev
+```
+
+  </TabItem>
+  <TabItem label="yarn">
+
+```sh
+yarn clean-spice && yarn dev
+```
+
+  </TabItem>
+  <TabItem label="bun">
+
+```sh
+bun run clean-spice && bun run dev
+```
+
+  </TabItem>
+</Tabs>
+
+### Dev server shows `Waiting for Vite dev server` in Spotify
+
+Spotify keeps the temporary helper loaded until `Ctrl+C` cleanup runs or you remove it manually. Start `dev` to connect, or run `clean-spice`:
+
+<Tabs syncKey="pkg">
+  <TabItem label="npm">
+
+```sh
+npm run clean-spice
+```
+
+  </TabItem>
+  <TabItem label="pnpm">
+
+```sh
+pnpm clean-spice
+```
+
+  </TabItem>
+  <TabItem label="yarn">
+
+```sh
+yarn clean-spice
+```
+
+  </TabItem>
+  <TabItem label="bun">
+
+```sh
+bun run clean-spice
+```
+
+  </TabItem>
+</Tabs>
+
+### Build skips Spicetify (`Spicetify CLI not found`)
+
+Either install Spicetify CLI and add it to `PATH`, point `SPICETIFY_BIN` to the executable, or run with `SPICETIFY_SKIP=true` if only `dist/` output is needed.

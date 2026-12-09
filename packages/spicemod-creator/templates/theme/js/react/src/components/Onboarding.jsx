@@ -1,0 +1,45 @@
+import { useState } from "react";
+
+export default function Onboarding({ projectName }) {
+  const [visible, setVisible] = useState(true);
+
+  if (!visible) return null;
+
+  return (
+    <div className="sc-onboarding-overlay" onClick={() => setVisible(false)}>
+      <div className="sc-onboarding-card" onClick={(e) => e.stopPropagation()}>
+        <h2 className="sc-onboarding-title">{projectName}</h2>
+        <p className="sc-onboarding-text">
+          Edit <code>{"src/app.{{entry-ext}}"}</code> and save to test HMR
+        </p>
+        <div className="sc-onboarding-actions">
+          <button
+            type="button"
+            className="sc-onboarding-btn sc-onboarding-btn-primary"
+            onClick={() => setVisible(false)}
+          >
+            Dismiss
+          </button>
+        </div>
+        <div className="sc-onboarding-docs">
+          <a
+            className="sc-onboarding-link"
+            href="{{docs-link}}"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Spicemod Creator Docs
+          </a>
+          <a
+            className="sc-onboarding-link"
+            href="{{spicetify-dev-link}}"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Spicetify Dev Docs
+          </a>
+        </div>
+      </div>
+    </div>
+  );
+}

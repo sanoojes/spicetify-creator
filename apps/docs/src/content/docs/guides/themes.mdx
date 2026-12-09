@@ -1,0 +1,63 @@
+---
+title: Themes
+description: Build Spicetify themes with paired JavaScript, CSS/SCSS, and live-reloaded color.ini schemes.
+---
+
+import { Aside } from "@astrojs/starlight/components";
+
+Themes output a script (`theme.mjs` or `theme.js`), a stylesheet (`user.css`), and `color.ini` (when present).
+
+## Entry & Schemes
+
+When `entry` or `schemes` are omitted in `spicetify({ type: "theme" })`, `@spicemod/creator` resolves:
+
+- `entry.js`: first match in `{,src/}{app,index}.{ts,tsx,js,jsx,mts,mjs,cts,cjs}` and `{,src/}extension/{app,index}.{ts,tsx,js,jsx,mts,mjs,cts,cjs}`
+- `entry.css`: first match in `{,src/}{,styles/,css/}app.{css,scss,sass,less,styl,stylus,pcss,postcss}`
+- `schemes`: first match in `{,src/,theme/,styles/}{color,schemes}.ini`
+
+Or configure entries, `schemes`, and an initial `colorScheme` explicitly:
+
+```ts title="vite.config.ts"
+import { defineConfig } from "vite";
+import { spicetify } from "@spicemod/creator/vite";
+
+export default defineConfig({
+  plugins: [
+    spicetify({
+      type: "theme",
+      entry: {
+        js: "src/app.ts",
+        css: "src/app.css",
+      },
+      schemes: "src/color.ini",
+      colorScheme: "Dark",
+      apply: true,
+    }),
+  ],
+});
+```
+
+## Color Scheme HMR
+
+During `vite dev`, `@spicemod/creator` activates a temporary dev theme (`<slug>` or `<slug>-<port>` in `<spicetify-data>/Themes/`) and sets `current_theme` / `color_scheme` (backing up any existing theme folder and restoring your previous theme on `Ctrl+C`) so existing themes do not override your changes. It also parses `color.ini` on the server and injects `:root` custom properties (`--spice-<key>` and `--spice-rgb-<key>`) into Spotify—no `spicetify apply` needed when editing CSS or creating, editing, or removing `color.ini`.
+
+- **Supported hex formats**: 3-, 4-, 6-, and 8-digit hex values (with or without `#`), inline `;` comments, and multiple `[SchemeName]` sections.
+- **Scheme selection priority**: Previously selected dev scheme (`localStorage` / server state, unless `colorScheme` in `vite.config.ts` was changed) -> `colorScheme` in `vite.config.ts` -> `Spicetify.Config.color_scheme` -> first section in `color.ini`.
+- **Switch schemes live**: Open Spotify's top-right Profile Menu and select **Color Scheme (Dev)**, or run `window.__SC_SET_COLOR_SCHEME__("<SchemeName>")` in DevTools.
+- **Non-destructive error reporting**: Syntax errors and invalid hex values are logged with `file:line:column` in the terminal and displayed in a dismissible overlay banner in Spotify while keeping the last valid colors active until fixed.
+
+<Aside type="note">
+  `xrdb` directives in `color.ini` are skipped with a warning during browser HMR because X11
+  resources are only evaluated by the native `spicetify` CLI.
+</Aside>
+
+## Build Output
+
+- Default (`format: "esm"`): `dist/theme.mjs` + `dist/user.css` + `dist/color.ini` (when present)
+- `"cjs"`: `dist/theme.js` + `dist/user.css` + `dist/color.ini` (when present)
+
+During `vite build`, `color.ini` is validated before emitting `dist/color.ini` (invalid hex colors or malformed sections fail the build with line numbers). In both `vite dev` and `vite build`, the plugin prepends `import "<entry.css>";` to `entry.js` so Vite bundles `user.css` on build and serves CSS HMR updates in dev.
+
+When `copy: true` (default), built files copy to `<spicetify-data>/Themes/<slug>/`. When `apply: true`, Vite sets `current_theme` (and `color_scheme` when `colorScheme` is configured) and runs `spicetify apply`, restoring the previous settings on `SIGINT`/`SIGTERM` in watch mode.
+
+For publishing to Spicetify Marketplace (`schemes` and `include`), see [Publishing to Marketplace](/guides/publishing-to-marketplace/).

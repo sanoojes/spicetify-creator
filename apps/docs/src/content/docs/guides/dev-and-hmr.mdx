@@ -1,0 +1,94 @@
+---
+title: Dev Server & HMR
+description: Run vite dev with Spicetify live reload, multiple dev servers, and cleanup.
+---
+
+import { TabItem, Tabs } from "@astrojs/starlight/components";
+
+`vite dev` starts a Vite dev server (`port: 54321`, `strictPort: false`), injects a temporary live-reload loader into Spicetify, and runs `spicetify apply`. Press `Ctrl+C` when finished to remove the loader.
+
+- **Extensions**: injects `sc-<appname>.js` (or `sc-<appname>-<port>.js` when using a port other than `54321`) into Spicetify `Extensions`.
+- **Themes**: sets a temporary dev theme (`<slug>` or `<slug>-<port>`) in Spicetify `Themes` and configures `current_theme` / `color_scheme` (backing up any existing theme directory and restoring your previous theme settings on `Ctrl+C`) so other installed themes do not override your dev build. CSS updates hot-reload via Vite and `color.ini` injects/reloads `--spice-*` / `--spice-rgb-*` CSS variables live without re-running `spicetify apply`.
+- **Custom Apps**: injects a temporary loader app (`<slug>` or `<slug>-<port>`) into Spicetify `CustomApps` with HMR across route changes.
+
+## Theme Color HMR
+
+When `type: "theme"` runs in `vite dev`, `@spicemod/creator` serves a dev-only virtual module (`virtual:spicemod-color-ini`) that watches `{,src/,theme/,styles/}{color,schemes}.ini` (or your configured `schemes` path) for edits, additions, and deletions:
+
+1. **Instant CSS Variable Updates**: On every save, Vite parses `color.ini` and updates `<style id="spicemod-color-scheme-hmr">` in `document.body` (`--spice-<key>` and `--spice-rgb-<key>`).
+2. **Live Scheme Switcher**: Switch between `[Scheme]` sections from Spotify's Profile Menu (**Color Scheme (Dev)**) or via `window.__SC_SET_COLOR_SCHEME__("<name>")` in DevTools. Choices persist in `localStorage` across reloads (changing `colorScheme` in `vite.config.ts` resets to the new default).
+3. **Non-Destructive Errors**: Invalid hex colors, missing values, or malformed sections log `file:line:column` diagnostics in the terminal, show a Spotify notification, and display a dismissible error banner while keeping the last valid color scheme applied.
+
+## Multiple Projects
+
+Because `strictPort` is `false`, running a second `vite dev` binds the next free port (such as `54322`) and suffixes the helper (`sc-<appname>-54322.js` or `<slug>-54322`) to avoid collisions. The port suffix is omitted on the default port (`54321`).
+
+## Manual Cleanup
+
+If a terminal is killed before `Ctrl+C` cleanup runs:
+
+- Remove the current project's loader (extension helper, theme dev loader, or custom app):
+
+<Tabs syncKey="pkg">
+  <TabItem label="npm">
+
+```sh
+npx sc clean-spicetify
+```
+
+  </TabItem>
+  <TabItem label="pnpm">
+
+```sh
+pnpm exec sc clean-spicetify
+```
+
+  </TabItem>
+  <TabItem label="yarn">
+
+```sh
+yarn sc clean-spicetify
+```
+
+  </TabItem>
+  <TabItem label="bun">
+
+```sh
+bunx sc clean-spicetify
+```
+
+  </TabItem>
+</Tabs>
+
+- Or remove all extension helpers (`sc-*.js`), marked theme dev loaders, and marked custom-app dev loaders (restoring backed-up directories and theme settings):
+
+<Tabs syncKey="pkg">
+  <TabItem label="npm">
+
+```sh
+npm run clean-spice
+```
+
+  </TabItem>
+  <TabItem label="pnpm">
+
+```sh
+pnpm clean-spice
+```
+
+  </TabItem>
+  <TabItem label="yarn">
+
+```sh
+yarn clean-spice
+```
+
+  </TabItem>
+  <TabItem label="bun">
+
+```sh
+bun run clean-spice
+```
+
+  </TabItem>
+</Tabs>

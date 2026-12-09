@@ -1,0 +1,253 @@
+---
+title: Custom Apps
+description: How Spicetify loads custom apps and how @spicemod/creator builds index.js, manifest.json, and optional startup extensions.
+---
+
+import { Aside, FileTree, TabItem, Tabs } from "@astrojs/starlight/components";
+
+Custom apps add standalone React pages to Spotify's sidebar and navigation bar.
+
+## Scaffold a Custom App
+
+Create a new custom app project with the CLI (`custom-app` templates use React with either TypeScript or JavaScript):
+
+<Tabs syncKey="pkg">
+  <TabItem label="npm">
+
+```sh
+npx @spicemod/creator create my-app -t custom-app
+```
+
+  </TabItem>
+  <TabItem label="pnpm">
+
+```sh
+pnpm dlx @spicemod/creator create my-app -t custom-app
+```
+
+  </TabItem>
+  <TabItem label="yarn">
+
+```sh
+yarn dlx @spicemod/creator create my-app -t custom-app
+```
+
+  </TabItem>
+  <TabItem label="bun">
+
+```sh
+bunx @spicemod/creator create my-app -t custom-app
+```
+
+  </TabItem>
+</Tabs>
+
+<Aside type="note">
+  The `vanilla` framework option is not available for `custom-app` because Spicetify custom app
+  routes render a React component via `Spicetify.React.createElement`.
+</Aside>
+
+## How Spicetify Loads Custom Apps
+
+Unlike extensions, Spicetify loads custom apps in three parts:
+
+1. **`index.js`**: `spicetify apply` wraps `index.js` inside a route chunk (`spicetify-routes-<app>`) that expects a `render` binding and loads lazily when the user navigates to the app. It must be an IIFE defining `render` and named `index.js` (never `index.mjs`).
+2. **`style.css`**: Loaded alongside the custom app route chunk when opened.
+3. **`manifest.json`**: Declares `name`, `icon`, `"active-icon"`, `subfiles`, and optional `subfiles_extension` startup scripts (`<script defer ...>`).
+
+`@spicemod/creator` builds all of these automatically:
+
+- `index.js` always compiles as an IIFE bundle exposing `var render = () => Spicetify.React.createElement(...)` from your `default` or `render` export, regardless of the `format` option.
+- Styles and CSS Modules imported by `entry.app` emit to `style.css`.
+- `manifest.json` embeds the UTF-8 contents of `icon.default` as `"icon"`, uses `icon.active` for `"active-icon"` (falling back to `"icon"` when omitted), sets `"subfiles": []`, and populates `"subfiles_extension"`.
+- If `entry.extension` exists, `vite build` bundles `extension.mjs` (or `extension.js` when `format: "cjs"`) with any imported CSS injected into `<head>` via a `<style>` tag, and sets `"subfiles_extension"` to `["extension.<ext>"]`. Without an extension entry, `"subfiles_extension"` is `[]`.
+
+## Entry & Icon Resolution
+
+When `entry` or `icon` are omitted in `spicetify({ type: "custom-app" })`, the plugin resolves the first file matching these globs:
+
+| File                                  | Required | Search Globs                                                   |
+| ------------------------------------- | -------- | -------------------------------------------------------------- |
+| App entry (`entry.app`)               | Yes      | `{,src/}{app,index}.{ts,tsx,js,jsx,mts,mjs,cts,cjs}`           |
+| Default icon (`icon.default`)         | Yes      | `{,src/}{,icons/,assets/}{icon,logo}.svg`                      |
+| Active icon (`icon.active`)           | No       | `{,src/}{,icons/,assets/}{icon-active,logo-active}.svg`        |
+| Startup extension (`entry.extension`) | No       | `{,src/}extension/{app,index}.{ts,tsx,js,jsx,mts,mjs,cts,cjs}` |
+
+You can override any of these paths explicitly in `vite.config.ts`:
+
+```ts title="vite.config.ts"
+import { defineConfig } from "vite";
+import { spicetify } from "@spicemod/creator/vite";
+
+export default defineConfig({
+  plugins: [
+    spicetify({
+      type: "custom-app",
+      entry: {
+        app: "src/app.tsx",
+        extension: "src/extension/index.tsx",
+      },
+      icon: {
+        default: "src/icon.svg",
+        active: "src/icon-active.svg",
+      },
+    }),
+  ],
+});
+```
+
+## Exporting Your Page Component
+
+Export your root React component as `default` (or `render`). Both `vite dev` and `vite build` validate that a `default` or `render` React component is exported:
+
+<Tabs syncKey="lang">
+  <TabItem label="TypeScript">
+
+```tsx title="src/app.tsx"
+import styles from "#/css/app.module.css";
+
+const App: React.FC = () => {
+  return <div className={styles.container}>My Custom App</div>;
+};
+
+export default App;
+```
+
+  </TabItem>
+  <TabItem label="JavaScript">
+
+```jsx title="src/app.jsx"
+import styles from "#/css/app.module.css";
+
+const App = () => {
+  return <div className={styles.container}>My Custom App</div>;
+};
+
+export default App;
+```
+
+  </TabItem>
+</Tabs>
+
+External React imports (`react`, `react-dom`, `react/jsx-runtime`) automatically map to `Spicetify.React*` globals via [`SPICETIFY_EXTERNALS`](/guides/extensions/#react--external-globals).
+
+## Optional Startup Extension
+
+Because `index.js` only runs after the user clicks your app in the sidebar, use `src/extension/index.tsx` (or `.jsx`/`.ts`/`.js`) for code that must execute as soon as Spotify starts—such as registering context menu items, topbar/playbar buttons, or global keyboard shortcuts.
+
+If you render UI into `document.body` during `vite dev`, register an `import.meta.hot.dispose` callback to unmount cleanly on hot updates:
+
+<Tabs syncKey="lang">
+  <TabItem label="TypeScript">
+
+```tsx title="src/extension/index.tsx"
+import "#/extension/app.css";
+import { createRoot } from "react-dom/client";
+import Onboarding from "#/components/Onboarding";
+
+let cleanup: (() => void) | undefined;
+
+function main() {
+  const container = document.createElement("div");
+  container.id = "my-app-startup-root";
+  document.body.appendChild(container);
+
+  const root = createRoot(container);
+  root.render(<Onboarding />);
+
+  cleanup = () => {
+    root.unmount();
+    container.remove();
+  };
+}
+
+main();
+
+if (import.meta.hot) {
+  import.meta.hot.accept();
+  import.meta.hot.dispose(() => {
+    cleanup?.();
+  });
+}
+```
+
+  </TabItem>
+  <TabItem label="JavaScript">
+
+```jsx title="src/extension/index.jsx"
+import "#/extension/app.css";
+import { createRoot } from "react-dom/client";
+import Onboarding from "#/components/Onboarding";
+
+let cleanup;
+
+function main() {
+  const container = document.createElement("div");
+  container.id = "my-app-startup-root";
+  document.body.appendChild(container);
+
+  const root = createRoot(container);
+  root.render(<Onboarding />);
+
+  cleanup = () => {
+    root.unmount();
+    container.remove();
+  };
+}
+
+main();
+
+if (import.meta.hot) {
+  import.meta.hot.accept();
+  import.meta.hot.dispose(() => {
+    cleanup?.();
+  });
+}
+```
+
+  </TabItem>
+</Tabs>
+
+If your custom app does not need startup logic, delete `src/extension/`—`@spicemod/creator` omits `extension.*` from the build and emits `"subfiles_extension": []`.
+
+## Localized App Names
+
+`name` in `spicetify()` accepts either a plain string or a Spicetify locale map containing a required `en` key:
+
+```ts title="vite.config.ts"
+import { defineConfig } from "vite";
+import { spicetify } from "@spicemod/creator/vite";
+
+export default defineConfig({
+  plugins: [
+    spicetify({
+      type: "custom-app",
+      name: {
+        en: "My App",
+        fr: "Mon application",
+      },
+      apply: true,
+    }),
+  ],
+});
+```
+
+Spicetify displays the localized title in Spotify's sidebar, while folder names, route IDs, and IIFE global names use the slugified `en` value (`my-app`).
+
+## Build Output, Dev & Spicetify Apply
+
+A production `vite build` emits the following files into `dist/`:
+
+<FileTree>
+
+- dist/
+  - index.js
+  - style.css (when `entry.app` imports styles)
+  - extension.mjs (or `extension.js` when `format: "cjs"`, if `entry.extension` exists)
+  - manifest.json
+
+</FileTree>
+
+- **Copy (`copy: true`, default)**: Copies built files into `<spicetify-data>/CustomApps/<slug>/`.
+- **Apply (`apply: true`)**: Registers `spicetify config custom_apps <slug>`, runs `spicetify apply`, and removes `<slug>` (`<slug>-`) on `SIGINT`/`SIGTERM` if interrupted in watch mode.
+- **Dev server (`vite dev`)**: Injects a temporary loader custom app (`<slug>`, or `<slug>-<port>` when port `54321` is occupied) with live HMR for both the page component and optional startup extension. Press `Ctrl+C` or run `sc clean-spicetify` to remove it; see [Dev Server & HMR](/guides/dev-and-hmr/) for details.

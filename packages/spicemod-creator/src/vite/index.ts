@@ -64,6 +64,7 @@ export function getResolvedSpicetifyMetadata(root: string): ResolvedSpicetifyCon
   return resolvedMetadataByRoot.get(resolve(root));
 }
 
+const EXTERNAL_VERSION_BANNER_RE = /Vite@\S+\s+vite-plugin-external@\S+/;
 function createExternalsPlugin(externals: SpicetifyExternals, root?: string) {
   const pluginOptions: ExternalPluginOptions & {
     cwd?: string;
@@ -72,12 +73,27 @@ function createExternalsPlugin(externals: SpicetifyExternals, root?: string) {
   } = {
     ...(root ? { cwd: root } : {}),
     interop: "auto",
+    enableBanner: false,
     externals,
   };
 
+  // hacky fix because of https://github.com/fengxinming/vite-plugins/blob/7bef952496d5ed6b8cc3001e53a4fa7bd763bb0d/plugins/vite-plugin-external/src/index.ts#L56
+  const originalLog = console.log;
+  console.log = (...args: unknown[]) => {
+    if (args.some((arg) => typeof arg === "string" && EXTERNAL_VERSION_BANNER_RE.test(arg))) return;
+    originalLog.apply(console, args);
+  };
+
+  let plugin: ReturnType<typeof pluginExternal>;
+  try {
+    plugin = pluginExternal(pluginOptions);
+  } finally {
+    console.log = originalLog;
+  }
+
   return {
     options: pluginOptions,
-    plugin: pluginExternal(pluginOptions),
+    plugin,
   };
 }
 

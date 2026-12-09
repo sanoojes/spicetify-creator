@@ -434,7 +434,7 @@ export function spicetify(options: SpicetifyPluginOptions = {}): PluginOption[] 
         if (url === "/" || url === "/index.html") {
           res.statusCode = 200;
           res.setHeader("Content-Type", "text/html; charset=utf-8");
-          res.end(renderDevRoot());
+          res.end(renderDevRoot(getConfig()));
           return;
         }
         next();

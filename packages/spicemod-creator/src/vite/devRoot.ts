@@ -1,14 +1,20 @@
-export function renderDevRoot(): string {
-  return `<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Spicemod Creator | Dev Server</title>
-</head>
-<body>
-  <h1>Spicemod Creator Server up and running.</h1>
-</body>
-</html>
-`;
+import { readFileSync } from "node:fs";
+
+import { getEnName } from "@/config";
+import type { ResolvedSpicetifyConfig } from "@/config/schema";
+import { DOCS_LINK, GITHUB_LINK, SPICETIFY_DEV_LINK } from "@/constants";
+import { devRootFilePath } from "@/metadata";
+import { replace } from "@/utils/replace";
+
+export function renderDevRoot(config?: ResolvedSpicetifyConfig): string {
+  const template = readFileSync(devRootFilePath, "utf8");
+  const projectLabel = config ? `${config.type} · ${getEnName(config.name)}` : "Running";
+
+  return replace(template, {
+    __SC_PROJECT_BADGE__: projectLabel,
+    __SC_DEV_DOCS_LINK__: new URL("guides/dev-and-hmr/", DOCS_LINK).href,
+    __SC_DOCS_LINK__: DOCS_LINK,
+    __SC_SPICETIFY_DEV_LINK__: SPICETIFY_DEV_LINK,
+    __SC_GITHUB_LINK__: GITHUB_LINK,
+  });
 }

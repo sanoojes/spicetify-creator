@@ -78,3 +78,4 @@ export const frameworkOptions = toOptions(frameworkTypes, {
 
 export const liveReloadFilePath = resolveTemplateFile("templates/liveReload.js");
 export const hmrCustomAppFilePath = resolveTemplateFile("templates/hmrCustomApp.js");
+export const devRootFilePath = resolveTemplateFile("templates/devRoot.html");

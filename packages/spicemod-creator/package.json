@@ -13,7 +13,8 @@
   "author": "Sanooj E Sanish <mail@sanooj.uk>",
   "repository": {
     "type": "git",
-    "url": "https://github.com/sanoojes/spicetify-creator"
+    "url": "git+https://github.com/sanoojes/spicetify-creator.git",
+    "directory": "packages/spicemod-creator"
   },
   "bin": {
     "sc": "./dist/bin.mjs",

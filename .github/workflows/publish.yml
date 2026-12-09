@@ -12,6 +12,8 @@ concurrency:
 
 jobs:
   select-mode:
+    if: github.repository == 'sanoojes/spicetify-creator'
+    name: Select Mode
     runs-on: ubuntu-latest
     outputs:
       mode: ${{ steps.select-mode.outputs.mode }}
@@ -28,6 +30,12 @@ jobs:
         uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.5
+          no-cache: true
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -39,6 +47,7 @@ jobs:
   version:
     if: needs.select-mode.outputs.mode == 'version'
     needs: select-mode
+    name: Version Packages
     runs-on: ubuntu-latest
     outputs:
       version-dir-artifact-id: ${{ steps.version.outputs.version-dir-artifact-id }}
@@ -55,6 +64,7 @@ jobs:
         uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.5
+          no-cache: true
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -62,10 +72,16 @@ jobs:
       - name: Version packages
         id: version
         uses: changesets/action/version@v2
+        with:
+          script: bun run version-packages
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   pack:
     if: needs.select-mode.outputs.mode == 'publish'
     needs: select-mode
+    name: Pack Packages
     runs-on: ubuntu-latest
     outputs:
       pack-dir-artifact-id: ${{ steps.pack.outputs.pack-dir-artifact-id }}
@@ -81,6 +97,12 @@ jobs:
         uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.5
+          no-cache: true
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -96,6 +118,7 @@ jobs:
 
   publish:
     needs: pack
+    name: Publish & Release
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -110,16 +133,21 @@ jobs:
         uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.5
-
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
+          no-cache: true
 
       - name: Set up Node.js for npm Trusted Publishing
         uses: actions/setup-node@v4
         with:
           node-version: 24
 
-      - name: Publish packages
+      - name: Install dependencies
+        run: bun install --frozen-lockfile --ignore-scripts
+
+      - name: Publish packages and create GitHub releases
+        id: publish
         uses: changesets/action/publish@v2
         with:
           pack-dir-artifact-id: ${{ needs.pack.outputs.pack-dir-artifact-id }}
+          create-github-releases: true
+          push-git-tags: true
+          github-token: ${{ secrets.GITHUB_TOKEN }}

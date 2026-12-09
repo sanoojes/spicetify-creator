@@ -10,7 +10,7 @@ import {
   type Rolldown,
   type UserConfig,
 } from "vite";
-import pluginExternal from "vite-plugin-external";
+import pluginExternal, { type Options as ExternalPluginOptions } from "vite-plugin-external";
 
 import { getEnName, getOutputFormatInfo, resolveExternals, resolveSpicetifyConfig } from "@/config";
 import type {
@@ -65,7 +65,7 @@ export function getResolvedSpicetifyMetadata(root: string): ResolvedSpicetifyCon
 }
 
 function createExternalsPlugin(externals: SpicetifyExternals, root?: string) {
-  const pluginOptions: {
+  const pluginOptions: ExternalPluginOptions & {
     cwd?: string;
     interop: "auto";
     externals: SpicetifyExternals;

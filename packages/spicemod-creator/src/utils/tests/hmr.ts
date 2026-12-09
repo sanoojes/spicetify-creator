@@ -10,7 +10,7 @@ const spiceState = vi.hoisted(() => ({
   userdataDir: "",
   extensions: [] as string[],
   customApps: [] as string[],
-  currentTheme: "SpicetifyDefault",
+  currentTheme: "",
   colorScheme: "",
   injectThemeJs: "1",
   injectCss: "1",
@@ -100,7 +100,7 @@ beforeEach(() => {
   spiceState.userdataDir = makeTempDir("sc-spice-userdata-");
   spiceState.extensions = [];
   spiceState.customApps = [];
-  spiceState.currentTheme = "SpicetifyDefault";
+  spiceState.currentTheme = "";
   spiceState.colorScheme = "";
   spiceState.injectThemeJs = "1";
   spiceState.injectCss = "1";

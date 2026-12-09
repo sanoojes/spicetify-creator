@@ -76,7 +76,7 @@ function captureSpicetifySnapshot(
   return {
     type: config.type,
     identifier,
-    defaultTheme: spiceConfig.Setting.current_theme || "SpicetifyDefault",
+    defaultTheme: spiceConfig.Setting.current_theme || "",
     defaultColorScheme:
       config.type === "theme" && colorScheme ? (spiceConfig.Setting.color_scheme ?? "") : undefined,
     wasEnabled,

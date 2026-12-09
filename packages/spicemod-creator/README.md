@@ -37,10 +37,6 @@ Projects run standard Vite scripts (`vite dev` and `vite build`) configured via 
 - **Dev & HMR**: Injects temporary live-reload loaders into Spicetify during `vite dev` (with live `color.ini` scheme HMR and Profile Menu switcher for themes) and cleans them up on exit.
 - **Spicetify Integration**: Automatically copies builds to Spicetify directories, optionally runs `spicetify apply`, and generates/validates Marketplace `manifest.json` files.
 
-## Acknowledgements
-
-- Embedded Vite 8 externals support is adapted from [`fengxinming/vite-plugins/plugins/vite-plugin-external`](https://github.com/fengxinming/vite-plugins/tree/main/plugins/vite-plugin-external) by [Jesse Feng](https://github.com/fengxinming) (MIT License).
-
 ## License
 
 [MIT](https://github.com/sanoojes/spicetify-creator/blob/main/LICENSE)

@@ -10,12 +10,6 @@ export default defineConfig({
   },
   dts: true,
   exports: false,
-  deps: {
-    alwaysBundle: ["vite-plugin-external"],
-    dts: {
-      alwaysBundle: ["vite-plugin-external"],
-    },
-  },
   inputOptions: {
     experimental: {
       resolveNewUrlToAsset: false,

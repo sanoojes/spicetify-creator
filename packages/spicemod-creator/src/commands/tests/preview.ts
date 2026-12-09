@@ -8,7 +8,7 @@ const state = vi.hoisted(() => ({
   userdataDir: "",
   extensions: [] as string[],
   customApps: [] as string[],
-  currentTheme: "SpicetifyDefault",
+  currentTheme: "",
   colorScheme: "",
   injectThemeJs: "1",
   injectCss: "1",
@@ -106,7 +106,7 @@ function setupMockSpicetify() {
   state.userdataDir = userdata;
   state.extensions = [];
   state.customApps = [];
-  state.currentTheme = "SpicetifyDefault";
+  state.currentTheme = "";
   state.colorScheme = "";
   state.injectThemeJs = "1";
   state.injectCss = "1";

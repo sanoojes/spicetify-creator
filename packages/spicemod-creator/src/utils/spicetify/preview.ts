@@ -133,7 +133,7 @@ export function savePreviewBackup(
     kind: "theme",
     id: identifier,
     hadExistingDir,
-    previousTheme: spiceConfig.Setting.current_theme || "SpicetifyDefault",
+    previousTheme: spiceConfig.Setting.current_theme || "",
     previousColorScheme: spiceConfig.Setting.color_scheme ?? "",
     previousInjectThemeJs: spiceConfig.Setting.inject_theme_js || "1",
     previousInjectCss: spiceConfig.Setting.inject_css || "1",
@@ -221,7 +221,7 @@ export function restorePreviewByKindAndId(kind: PreviewKind, id: string): boolea
   const restoredTheme =
     meta.previousTheme && (meta.previousTheme !== meta.id || meta.hadExistingDir)
       ? meta.previousTheme
-      : "SpicetifyDefault";
+      : "";
   runSpice(["config", "current_theme", restoredTheme]);
   runSpice(["config", "color_scheme", meta.previousColorScheme]);
 

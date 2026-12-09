@@ -11,7 +11,7 @@ export const SpicetifyConfigSchema = v.object({
     prefs_path: v.optional(v.string(), ""),
     inject_theme_js: v.optional(v.string(), "1"),
     inject_css: v.optional(v.string(), "1"),
-    current_theme: v.optional(v.string(), "SpicetifyDefault"),
+    current_theme: v.optional(v.string(), ""),
     color_scheme: v.optional(v.string(), ""),
     always_enable_devtools: v.optional(v.string(), "0"),
   }),

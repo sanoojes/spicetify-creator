@@ -308,7 +308,7 @@ export function cleanupHmrCustomApp(
 
 function restoreThemeSpicetifyConfig(themeId: string, meta: ThemeBackupMeta | undefined): void {
   if (!meta) {
-    runSpice(["config", "current_theme", "SpicetifyDefault"]);
+    runSpice(["config", "current_theme", ""]);
     runSpice(["config", "color_scheme", ""]);
     return;
   }
@@ -316,7 +316,7 @@ function restoreThemeSpicetifyConfig(themeId: string, meta: ThemeBackupMeta | un
   const restoredTheme =
     meta.previousTheme && (meta.previousTheme !== themeId || meta.hadExistingDir)
       ? meta.previousTheme
-      : "SpicetifyDefault";
+      : "";
   runSpice(["config", "current_theme", restoredTheme]);
   runSpice(["config", "color_scheme", meta.previousColorScheme]);
 
@@ -463,7 +463,7 @@ function buildThemePayload(
   root: string,
 ): ThemeHmrPayload {
   const id = getHmrThemeId(urlSlugify(getEnName(config.name)), port);
-  const removeCmd = "spicetify config current_theme SpicetifyDefault && spicetify apply";
+  const removeCmd = 'spicetify config current_theme "" && spicetify apply';
   const themeJsCode = renderLiveReloadLoader(rootLink, root, getMainDevEntry(config), removeCmd);
   const userCssCode = "/* Spicemod Creator Dev HMR Theme */\n";
   const colorScheme = config.colorScheme;
@@ -627,7 +627,7 @@ function applyThemePayload(payload: ThemeHmrPayload): Promise<HmrSession> {
         {
           themeId: payload.id,
           hadExistingDir: existsSync(destDir),
-          previousTheme: spiceConfig.Setting.current_theme || "SpicetifyDefault",
+          previousTheme: spiceConfig.Setting.current_theme || "",
           previousColorScheme: spiceConfig.Setting.color_scheme ?? "",
           previousInjectThemeJs: spiceConfig.Setting.inject_theme_js || "1",
           previousInjectCss: spiceConfig.Setting.inject_css || "1",

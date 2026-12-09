@@ -807,4 +807,78 @@ describe("spicetify vite plugin", () => {
     );
     expect(indexChunk?.code).toMatch(/\brender\s*=\s*\(\)\s*=>\s*Spicetify\.React\.createElement/);
   });
+
+  it("externalizes react to Spicetify.React in dev even when installed in node_modules and included in optimizeDeps", async () => {
+    const prevSkip = process.env.SPICETIFY_SKIP;
+    process.env.SPICETIFY_SKIP = "true";
+
+    const root = createTempProject({
+      "package.json": JSON.stringify({ name: "dev-externals-ext", type: "module" }),
+      "node_modules/react/package.json": JSON.stringify({ name: "react", main: "index.js" }),
+      "node_modules/react/index.js": "export default { REAL_LOCAL_REACT: true };",
+      "src/app.tsx": 'import React from "react";\nconsole.log(React);\n',
+    });
+
+    const server = await createServer({
+      configFile: false,
+      root,
+      logLevel: "silent",
+      server: { port: 0 },
+      optimizeDeps: {
+        include: ["react"],
+      },
+      plugins: [
+        spicetify({
+          type: "extension",
+          copy: false,
+          apply: false,
+        }),
+      ],
+    });
+
+    try {
+      await server.listen();
+      const base = server.resolvedUrls!.local[0]!.replace(/\/$/, "");
+      const appRes = await fetch(`${base}/src/app.tsx`).then((r) => r.text());
+      const depPath = appRes.match(/from "([^"]+)"/)?.[1];
+      expect(depPath).toBeTruthy();
+
+      const depRes = await fetch(`${base}${depPath}`).then((r) => r.text());
+      expect(depRes).toContain("Spicetify.React");
+      expect(depRes).not.toContain("REAL_LOCAL_REACT");
+    } finally {
+      await server.close();
+      if (prevSkip === undefined) {
+        delete process.env.SPICETIFY_SKIP;
+      } else {
+        process.env.SPICETIFY_SKIP = prevSkip;
+      }
+    }
+  });
+
+  it("emits direct CDN external imports for ES URL externals in build", async () => {
+    const output = await buildTestProject(
+      {
+        "package.json": JSON.stringify({ name: "cdn-ext" }),
+        "src/app.ts": [
+          'import mylib from "mylib";',
+          'import { fn } from "custom";',
+          "export const out = [mylib, fn];",
+        ].join("\n"),
+      },
+      {
+        type: "extension",
+        externals: {
+          mylib: "https://esm.sh/mylib@1",
+          custom: { format: "es", url: "https://esm.sh/custom@2", exports: "named" },
+        },
+      },
+    );
+
+    const entryChunk = output.output.find(
+      (item): item is Rolldown.OutputChunk => item.type === "chunk" && item.isEntry,
+    );
+    expect(entryChunk?.code).toContain("https://esm.sh/mylib@1");
+    expect(entryChunk?.code).toContain("https://esm.sh/custom@2");
+  });
 });

@@ -1,5 +1,12 @@
 # @spicemod/creator
 
+## 1.0.0-beta.3
+
+### Patch Changes
+
+- Define default `process.env.NODE_ENV` based on Vite `mode` (`development` or `production`) for Spotify browser runtime compatibility.
+- Remove unused `.spicetify/` entry from scaffold template `.gitignore` files.
+
 ## 1.0.0-beta.2
 
 ### Minor Changes

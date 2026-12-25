@@ -157,10 +157,9 @@ describe("spicetify vite plugin", () => {
       "manifest.json",
       "style.css",
     ]);
-    expect(indexEsmChunk?.code).toMatch(
-      /\brender\s*=\s*\(\)\s*=>\s*Spicetify\.React\.createElement/,
-    );
-    expect(indexEsmChunk?.code).not.toMatch(/\bexport\b/);
+    expect(indexEsmChunk?.code).toMatch(/\brender\s*=\s*\(\)\s*=>/);
+    expect(indexEsmChunk?.code).toContain("Spicetify.React.createElement");
+    expect(indexEsmChunk?.code).not.toMatch(/^\s*export\b/m);
     const chunkRendered = runInNewContext(
       `(() => { "use strict";\n${indexEsmChunk!.code}\nreturn render(); })()`,
       {
@@ -222,9 +221,8 @@ describe("spicetify vite plugin", () => {
       "index.js",
       "manifest.json",
     ]);
-    expect(indexCjsChunk?.code).toMatch(
-      /\brender\s*=\s*\(\)\s*=>\s*Spicetify\.React\.createElement/,
-    );
+    expect(indexCjsChunk?.code).toMatch(/\brender\s*=\s*\(\)\s*=>/);
+    expect(indexCjsChunk?.code).toContain("Spicetify.React.createElement");
     expect(manifestCjs.subfiles_extension).toEqual(["extension.js"]);
     expect(manifestCjs["active-icon"]).toBe("<svg />");
   });
@@ -803,7 +801,8 @@ describe("spicetify vite plugin", () => {
     const indexChunk = appOutput.output.find(
       (item): item is Rolldown.OutputChunk => item.type === "chunk" && item.fileName === "index.js",
     );
-    expect(indexChunk?.code).toMatch(/\brender\s*=\s*\(\)\s*=>\s*Spicetify\.React\.createElement/);
+    expect(indexChunk?.code).toMatch(/\brender\s*=\s*\(\)\s*=>/);
+    expect(indexChunk?.code).toContain("Spicetify.React.createElement");
   });
 
   it("externalizes react to Spicetify.React in dev even when installed in node_modules and included in optimizeDeps", async () => {
@@ -912,6 +911,86 @@ describe("spicetify vite plugin", () => {
       const code = await res.text();
       expect(code).toContain("/src/app.tsx");
       expect(code).not.toContain('from "src/app.tsx"');
+    } finally {
+      await server.close();
+      if (prevSkip === undefined) {
+        delete process.env.SPICETIFY_SKIP;
+      } else {
+        process.env.SPICETIFY_SKIP = prevSkip;
+      }
+    }
+  });
+
+  it("renders React.memo-like $$typeof default export and throws clearly on missing custom-app export", async () => {
+    const memoOut = await buildTestProject(
+      {
+        "package.json": JSON.stringify({ name: "memo-app" }),
+        "src/icon.svg": "<svg></svg>",
+        "src/app.tsx":
+          'export default { $$typeof: Symbol.for("react.memo"), type: () => "memo-ok" };',
+      },
+      { type: "custom-app", name: "MemoApp" },
+    );
+
+    const memoChunk = memoOut.output.find(
+      (item): item is Rolldown.OutputChunk => item.type === "chunk" && item.isEntry,
+    );
+    expect(memoChunk).toBeDefined();
+
+    const rendered = runInNewContext(`${memoChunk!.code}\nrender();`, {
+      Spicetify: {
+        React: {
+          createElement: (comp: { type: () => string }) => comp.type(),
+        },
+      },
+    });
+    expect(rendered).toBe("memo-ok");
+
+    await expect(
+      buildTestProject(
+        {
+          "package.json": JSON.stringify({ name: "bad-app" }),
+          "src/icon.svg": "<svg></svg>",
+          "src/app.tsx": "export const notAComponent = 123;",
+        },
+        { type: "custom-app", name: "BadApp" },
+      ),
+    ).rejects.toThrow(/must export a default or render React component/);
+  });
+
+  it("unwraps CJS __esModule default component imports in dev for type:module custom apps", async () => {
+    const root = createTempProject({
+      "package.json": JSON.stringify({ name: "cjs-interop-app", type: "module" }),
+      "src/icon.svg": "<svg></svg>",
+      "src/app.tsx":
+        'import FakeDefault from "fake-cjs-esm";\nexport default () => <FakeDefault />;\n',
+      "node_modules/fake-cjs-esm/package.json": JSON.stringify({
+        name: "fake-cjs-esm",
+        main: "index.cjs",
+      }),
+      "node_modules/fake-cjs-esm/index.cjs": [
+        'Object.defineProperty(exports, "__esModule", { value: true });',
+        "exports.default = function FakeDefault() { return null; };",
+      ].join("\n"),
+    });
+
+    const prevSkip = process.env.SPICETIFY_SKIP;
+    process.env.SPICETIFY_SKIP = "true";
+
+    const server = await createServer({
+      root,
+      configFile: false,
+      logLevel: "silent",
+      server: { port: 0 },
+      plugins: [spicetify({ type: "custom-app", name: "CjsInteropApp" })],
+    });
+
+    try {
+      await server.listen();
+      const base = server.resolvedUrls!.local[0]!.replace(/\/$/, "");
+      const code = await fetch(`${base}/src/app.tsx`).then((r) => r.text());
+      expect(code).toContain(".__esModule");
+      expect(code).toContain(".default");
     } finally {
       await server.close();
       if (prevSkip === undefined) {

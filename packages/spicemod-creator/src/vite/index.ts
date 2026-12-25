@@ -29,7 +29,7 @@ import {
 } from "@/utils/hmr";
 import { renderDevRoot } from "@/vite/devRoot";
 import { colorIniHmrPlugin, VIRTUAL_COLOR_INI_ID } from "@/vite/plugins/colorIniHmr";
-import { customAppHmrPlugin } from "@/vite/plugins/customAppHmr";
+import { createCustomAppRenderFooter, customAppHmrPlugin } from "@/vite/plugins/customAppHmr";
 import { marketplaceManifestPlugin } from "@/vite/plugins/marketplaceManifest";
 import { spicetifyOutputPlugin } from "@/vite/plugins/spicetifyOutput";
 
@@ -147,6 +147,10 @@ function createServeConfig(
   const preferredPort = userConfig.server?.port ?? cfg.serverConfig.port ?? DEFAULT_PORT;
   return {
     ...sharedConfig,
+    legacy: {
+      ...userConfig.legacy,
+      inconsistentCjsInterop: userConfig.legacy?.inconsistentCjsInterop ?? true,
+    },
     server: {
       port: preferredPort,
       strictPort: userConfig.server?.strictPort ?? false,
@@ -191,7 +195,7 @@ function createLibConfig(cfg: ResolvedSpicetifyConfig, globalName: string): Libr
 function createRolldownOutputOptions(cfg: ResolvedSpicetifyConfig, globalName: string) {
   if (cfg.type === "custom-app") {
     return {
-      footer: `var render = () => Spicetify.React.createElement(typeof ${globalName} === "function" ? ${globalName} : ${globalName}.default ?? ${globalName}.render);`,
+      footer: createCustomAppRenderFooter(globalName),
     };
   }
 
@@ -396,6 +400,13 @@ export function spicetify(options: SpicetifyPluginOptions = {}): PluginOption[] 
     configResolved(resolved) {
       isServe = resolved.command === "serve";
       viteResolvedConfig = resolved;
+      const cfg = getConfig();
+      if (cfg.type === "custom-app" && !cfg.entry.extension && options.format === "esm") {
+        resolved.logger.warn(
+          '[vite:spicetify] custom-app index.js is always emitted as IIFE; format: "esm" only applies to an optional custom-app extension entry.',
+          { timestamp: true },
+        );
+      }
       if (
         !isServe &&
         pendingArrayRolldownOutput &&

@@ -11,6 +11,10 @@ export const VIRTUAL_CUSTOM_APP_BROWSER_PATH = "/@spicemod/custom-app.js";
 const RESOLVE_CUSTOM_APP_RE = /^(?:virtual:spicemod-custom-app|\/@spicemod\/custom-app\.js)$/;
 const LOAD_CUSTOM_APP_RE = /^\0virtual:spicemod-custom-app$/;
 
+export function createCustomAppRenderFooter(globalName: string): string {
+  return `var render=()=>Spicetify.React.createElement(typeof ${globalName}==="function"||${globalName}?.$$typeof?${globalName}:${globalName}?.default??${globalName}?.render);`;
+}
+
 function renderVirtualCustomAppModule(entryPath: string, displayEntryPath: string): string {
   const entryLiteral = JSON.stringify(entryPath);
   const missingMessageLiteral = JSON.stringify(

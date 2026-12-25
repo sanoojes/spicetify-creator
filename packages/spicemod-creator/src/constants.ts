@@ -13,6 +13,7 @@ export const SPICETIFY_EXTERNALS: Record<string, string> = {
   "react-dom/client": "Spicetify.ReactDOM",
   "react-dom/server": "Spicetify.ReactDOMServer",
   "react/jsx-runtime": "Spicetify.ReactJSX",
+  "react/jsx-dev-runtime": "Spicetify.ReactJSX",
 };
 export const CHECK = pc.bold(pc.green("✔"));
 export const CROSS = pc.bold(pc.red("✖"));

@@ -35,6 +35,11 @@ export default defineConfig({
           href: "https://github.com/sanoojes/spicetify-creator",
         },
         {
+          icon: "npm",
+          label: "npm",
+          href: "https://www.npmjs.com/package/@spicemod/creator",
+        },
+        {
           icon: "discord",
           label: "Discord",
           href: "https://discord.gg/YGkktjdYV8",

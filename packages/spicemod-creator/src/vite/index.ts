@@ -382,7 +382,14 @@ export function spicetify(options: SpicetifyPluginOptions = {}): PluginOption[] 
       });
 
       isServe = env.command === "serve";
-      const sharedConfig: UserConfig = { oxc: getOxcJsxConfig(cfg.react) };
+      const sharedConfig: UserConfig = {
+        oxc: getOxcJsxConfig(cfg.react),
+        define: {
+          "process.env.NODE_ENV": JSON.stringify(
+            env.mode === "development" ? "development" : "production",
+          ),
+        },
+      };
 
       if (isServe) {
         pendingArrayRolldownOutput = undefined;

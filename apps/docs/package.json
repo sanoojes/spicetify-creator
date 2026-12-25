@@ -11,8 +11,8 @@
     "astro": "astro"
   },
   "dependencies": {
-    "@astrojs/starlight": "^0.43.2",
-    "astro": "^7.4.14",
+    "@astrojs/starlight": "0.43.4",
+    "astro": "7.5.3",
     "sharp": "^0.35.3",
     "starlight-changelogs": "^0.7.2",
     "starlight-md-txt": "^0.2.0",

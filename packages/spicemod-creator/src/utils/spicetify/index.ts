@@ -15,13 +15,39 @@ const validatedBins = new Set<string>();
 const cachedDataPaths = new Map<string, string>();
 const cachedConfigPaths = new Map<string, string>();
 
-export function runSpice(args: string[]) {
+type SpiceRunOptions = {
+  internal?: boolean;
+  verbose?: boolean;
+};
+
+function isSpiceVerbose(override?: boolean): boolean {
+  return override ?? env.verbose;
+}
+
+function logSpiceCommand(bin: string, args: string[], options?: SpiceRunOptions): void {
+  if (env.quiet) return;
+  if (options?.internal && !isSpiceVerbose(options?.verbose)) return;
+  spiceLogger.info(pc.dim(`→ ${bin} ${args.join(" ")}`));
+}
+
+function logSpiceOutput(result: ReturnType<typeof spawnSync>, verbose: boolean): void {
+  if (!verbose || env.quiet) return;
+  const stdout = typeof result.stdout === "string" ? result.stdout.trim() : "";
+  const stderr = typeof result.stderr === "string" ? result.stderr.trim() : "";
+  if (stdout) spiceLogger.info(pc.dim(stdout));
+  if (stderr) spiceLogger.info(pc.dim(stderr));
+}
+
+export function runSpice(args: string[], options?: SpiceRunOptions) {
   if (env.skipSpicetify) {
     throw new Error("Spicetify operations are disabled in CI");
   }
-  validateSpicetify(env.spicetifyBin);
-  spiceLogger.info(pc.dim(`→ ${env.spicetifyBin} ${args.join(" ")}`));
-  return spawnSync(env.spicetifyBin, args, { encoding: "utf-8" });
+  const verbose = isSpiceVerbose(options?.verbose);
+  validateSpicetify(env.spicetifyBin, verbose);
+  logSpiceCommand(env.spicetifyBin, args, options);
+  const result = spawnSync(env.spicetifyBin, args, { encoding: "utf-8" });
+  logSpiceOutput(result, verbose);
+  return result;
 }
 
 export const getCustomAppsDir = () => join(getSpiceDataPath(), "CustomApps");
@@ -61,7 +87,7 @@ function getSpiceConfigPath(): string {
   if (cached) return cached;
 
   const args = ["path", "-c"];
-  const result = runSpice(args);
+  const result = runSpice(args, { internal: true });
   if (result.error || result.status !== 0) {
     throw formatSpiceCommandError(bin, args, result);
   }
@@ -92,7 +118,7 @@ function getSpiceDataPath(): string {
   if (cached) return cached;
 
   const args = ["path", "userdata"];
-  const result = runSpice(args);
+  const result = runSpice(args, { internal: true });
   if (result.error || result.status !== 0) {
     throw formatSpiceCommandError(bin, args, result);
   }
@@ -101,13 +127,14 @@ function getSpiceDataPath(): string {
   return dataPath;
 }
 
-function validateSpicetify(bin: string) {
+function validateSpicetify(bin: string, verbose = env.verbose) {
   if (env.skipSpicetify || validatedBins.has(bin)) {
     return;
   }
   const args = ["--version"];
-  spiceLogger.info(pc.dim(`→ ${bin} ${args.join(" ")}`));
+  logSpiceCommand(bin, args, { internal: true, verbose });
   const result = spawnSync(bin, args, { encoding: "utf-8" });
+  logSpiceOutput(result, verbose);
 
   if (result.error || result.status !== 0) {
     throw formatSpiceCommandError(bin, args, result);

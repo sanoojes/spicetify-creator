@@ -17,6 +17,7 @@ export function runCli(argv: string[] = process.argv): void {
     .description("CLI and Vite 8 plugin tools for Spicetify extensions, themes, and custom apps")
     .version(version)
     .option("-d, --debug", "Enable verbose debug logging")
+    .option("-v, --verbose", "Log internal Spicetify commands and their output")
     .option("-q, --quiet", "Suppress non-essential output")
     .option("--no-color", "Disable colored terminal output")
     .showSuggestionAfterError(true)

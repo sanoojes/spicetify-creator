@@ -232,6 +232,7 @@ export function resolveSpicetifyConfig(
     outDir: options.outDir ? resolve(cwd, options.outDir) : undefined,
     copy: options.copy ?? true,
     apply: options.apply ?? false,
+    verbose: options.verbose,
     serverConfig: options.serverConfig ?? {},
     marketplace: normalizeMarketplaceOption(options.marketplace),
   };

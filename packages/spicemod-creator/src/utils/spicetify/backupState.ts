@@ -98,8 +98,9 @@ export function applyThemeSpicetifyConfig(
   themeId: string,
   colorScheme: string | undefined,
   spiceConfig: SpicetifyConfig,
+  verbose?: boolean,
 ): void {
-  const execChecked = (args: string[]) => assertSpiceSuccess(args, runSpice(args));
+  const execChecked = (args: string[]) => assertSpiceSuccess(args, runSpice(args, { verbose }));
   execChecked(["config", "current_theme", themeId]);
   execChecked(["config", "color_scheme", colorScheme ?? ""]);
   if (spiceConfig.Setting.inject_theme_js !== "1") {

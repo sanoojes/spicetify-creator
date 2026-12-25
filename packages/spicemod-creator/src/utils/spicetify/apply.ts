@@ -84,8 +84,8 @@ function captureSpicetifySnapshot(
   };
 }
 
-function runSpiceChecked(args: string[]): void {
-  assertSpiceSuccess(args, runSpice(args));
+function runSpiceChecked(args: string[], verbose?: boolean): void {
+  assertSpiceSuccess(args, runSpice(args, { verbose }));
 }
 
 function restoreSpicetifySnapshot(snapshot: SpicetifyConfigSnapshot): void {
@@ -136,9 +136,9 @@ export async function setupSpicetifyApply(
     options.colorScheme ?? (config.type === "theme" ? config.colorScheme : undefined);
   const snapshot = captureSpicetifySnapshot(spiceConfig, config, identifier, activeColorScheme);
 
-  runSpiceChecked(["config", CONFIG_KEY_BY_TYPE[config.type], identifier]);
+  runSpiceChecked(["config", CONFIG_KEY_BY_TYPE[config.type], identifier], config.verbose);
   if (config.type === "theme" && activeColorScheme) {
-    runSpiceChecked(["config", "color_scheme", activeColorScheme]);
+    runSpiceChecked(["config", "color_scheme", activeColorScheme], config.verbose);
   }
 
   if (options.registerSignalCleanup && config.type !== "extension") {
@@ -171,9 +171,9 @@ export async function copyEntriesToSpicetifyDir(
   }
 }
 
-export function applySpicetifyChanges(logger: ApplyLogger): boolean {
+export function applySpicetifyChanges(logger: ApplyLogger, verbose?: boolean): boolean {
   const args = ["apply"];
-  const result = runSpice(args);
+  const result = runSpice(args, { verbose });
   if (!result.error && result.status === 0) return true;
 
   const errCode = (result.error as NodeJS.ErrnoException | undefined)?.code;

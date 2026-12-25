@@ -248,8 +248,8 @@ function findMarkedHmrDirs(
 /**
  * Removes an injected HMR extension file from disk and disables it in Spicetify config.
  */
-function runSpiceChecked(args: string[]): void {
-  assertSpiceSuccess(args, runSpice(args));
+function runSpiceChecked(args: string[], verbose?: boolean): void {
+  assertSpiceSuccess(args, runSpice(args, { verbose }));
 }
 
 export function cleanupHmrExtension(
@@ -456,14 +456,15 @@ function buildHmrPayload(
   config: ResolvedSpicetifyConfig,
   port: number,
   root: string,
-): HmrPayload {
+): HmrPayload & { verbose?: boolean } {
+  const verbose = config.verbose;
   if (config.type === "custom-app") {
-    return buildCustomAppPayload(rootLink, config, port, root);
+    return { ...buildCustomAppPayload(rootLink, config, port, root), verbose };
   }
   if (config.type === "theme") {
-    return buildThemePayload(rootLink, config, port, root);
+    return { ...buildThemePayload(rootLink, config, port, root), verbose };
   }
-  return buildExtensionPayload(rootLink, config, port, root);
+  return { ...buildExtensionPayload(rootLink, config, port, root), verbose };
 }
 
 /**
@@ -538,7 +539,9 @@ function warnIfDevToolsDisabled(spiceConfig: Awaited<ReturnType<typeof getSpicet
   );
 }
 
-function applyExtensionPayload(payload: ExtensionHmrPayload): Promise<HmrSession> {
+function applyExtensionPayload(
+  payload: ExtensionHmrPayload & { verbose?: boolean },
+): Promise<HmrSession> {
   return runHmrApply(
     payload,
     "extension",
@@ -550,14 +553,16 @@ function applyExtensionPayload(payload: ExtensionHmrPayload): Promise<HmrSession
       mkdirp(destDir);
       writeFileSync(resolve(destDir, payload.id), payload.code);
 
-      runSpiceChecked(["config", "extensions", payload.id]);
-      runSpiceChecked(["apply"]);
+      runSpiceChecked(["config", "extensions", payload.id], payload.verbose);
+      runSpiceChecked(["apply"], payload.verbose);
     },
     ({ apply }) => cleanupHmrExtension(payload.id, { apply }),
   );
 }
 
-function applyCustomAppPayload(payload: CustomAppHmrPayload): Promise<HmrSession> {
+function applyCustomAppPayload(
+  payload: CustomAppHmrPayload & { verbose?: boolean },
+): Promise<HmrSession> {
   return runHmrApply(
     payload,
     "custom-app",
@@ -595,14 +600,14 @@ function applyCustomAppPayload(payload: CustomAppHmrPayload): Promise<HmrSession
         JSON.stringify({ customAppId: payload.id, port: payload.port }, null, 2),
       );
 
-      runSpiceChecked(["config", "custom_apps", payload.id]);
-      runSpiceChecked(["apply"]);
+      runSpiceChecked(["config", "custom_apps", payload.id], payload.verbose);
+      runSpiceChecked(["apply"], payload.verbose);
     },
     ({ apply }) => cleanupHmrCustomApp(payload.id, { apply }),
   );
 }
 
-function applyThemePayload(payload: ThemeHmrPayload): Promise<HmrSession> {
+function applyThemePayload(payload: ThemeHmrPayload & { verbose?: boolean }): Promise<HmrSession> {
   return runHmrApply(
     payload,
     "theme",
@@ -636,8 +641,8 @@ function applyThemePayload(payload: ThemeHmrPayload): Promise<HmrSession> {
         JSON.stringify({ themeId: payload.id, port: payload.port }, null, 2),
       );
 
-      applyThemeSpicetifyConfig(payload.id, payload.colorScheme, spiceConfig);
-      runSpiceChecked(["apply"]);
+      applyThemeSpicetifyConfig(payload.id, payload.colorScheme, spiceConfig, payload.verbose);
+      runSpiceChecked(["apply"], payload.verbose);
     },
     ({ apply }) => cleanupHmrTheme(payload.id, { apply }),
   );

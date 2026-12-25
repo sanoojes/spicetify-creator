@@ -193,7 +193,7 @@ export function spicetifyOutputPlugin({
 
       if (!apply) return;
       if (this.meta.watchMode && hasAppliedOnce) return;
-      if (applySpicetifyChanges(logger)) {
+      if (applySpicetifyChanges(logger, getConfig().verbose)) {
         hasAppliedOnce = true;
       }
     },

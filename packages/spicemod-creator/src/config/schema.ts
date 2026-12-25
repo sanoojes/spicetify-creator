@@ -86,6 +86,7 @@ const CommonSchema = v.object({
   ),
   copy: v.boolean(),
   apply: v.boolean(),
+  verbose: v.optional(v.boolean()),
   serverConfig: ServerConfigSchema,
   marketplace: v.optional(MarketplaceOptionsSchema),
 });
@@ -106,6 +107,7 @@ export type SpicetifyPluginOptions = {
   externals?: SpicetifyExternals;
   copy?: boolean;
   apply?: boolean;
+  verbose?: boolean;
   schemes?: string;
   colorScheme?: string;
   serverConfig?: SpicetifyServerConfig;

@@ -9,16 +9,17 @@ import { Tabs, TabItem } from "@astrojs/starlight/components";
 
 Loaded automatically via `dotenv`:
 
-| Variable         | Effect                                                                                         |
-| ---------------- | ---------------------------------------------------------------------------------------------- |
-| `SPICETIFY_BIN`  | Override Spicetify CLI binary path (defaults to `"spicetify"`)                                 |
-| `SPICETIFY_SKIP` | Set `"true"` to skip all Spicetify config reads, file copies, HMR injection, and `apply` calls |
-| `CI`             | Any truthy value enables `SPICETIFY_SKIP` behavior automatically                               |
-| `IS_DEV`         | Set `"true"` to enable verbose debug logging (same as `-d, --debug`)                           |
-| `QUIET`          | Set `"true"` to suppress non-essential CLI output (same as `-q, --quiet` or `SC_QUIET`)        |
-| `NO_COLOR`       | Any non-empty value disables ANSI terminal colors (same as `--no-color`)                       |
-| `FORCE_COLOR`    | Force ANSI color output even when `stdout` is not a TTY                                        |
-| `NO_CLEAR`       | Set `"true"` to preserve terminal output                                                       |
+| Variable         | Effect                                                                                                     |
+| ---------------- | ---------------------------------------------------------------------------------------------------------- |
+| `SPICETIFY_BIN`  | Override Spicetify CLI binary path (defaults to `"spicetify"`)                                             |
+| `SPICETIFY_SKIP` | Set `"true"` to skip all Spicetify config reads, file copies, HMR injection, and `apply` calls             |
+| `CI`             | Any truthy value enables `SPICETIFY_SKIP` behavior automatically                                           |
+| `IS_DEV`         | Set `"true"` to enable verbose debug logging (same as `-d, --debug`)                                       |
+| `QUIET`          | Set `"true"` to suppress non-essential CLI output (same as `-q, --quiet` or `SC_QUIET`)                    |
+| `VERBOSE`        | Set `"true"` to log internal Spicetify commands and their output (same as `-v, --verbose` or `SC_VERBOSE`) |
+| `NO_COLOR`       | Any non-empty value disables ANSI terminal colors (same as `--no-color`)                                   |
+| `FORCE_COLOR`    | Force ANSI color output even when `stdout` is not a TTY                                                    |
+| `NO_CLEAR`       | Set `"true"` to preserve terminal output                                                                   |
 
 ## Troubleshooting
 

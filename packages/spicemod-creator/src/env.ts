@@ -22,4 +22,7 @@ export const env = {
   get quiet() {
     return process.env.SC_QUIET === "true" || process.env.QUIET === "true";
   },
+  get verbose() {
+    return process.env.SC_VERBOSE === "true" || process.env.VERBOSE === "true";
+  },
 };

@@ -20,11 +20,15 @@ prepare-commit-msg:
   jobs:
     - name: "commitizen"
       interactive: true
-      run: bunx cz --hook
+      run: |
+        if [ -s "{1}" ] && bunx commitlint --edit "{1}" > /dev/null 2>&1; then
+          exit 0
+        fi
+        bunx cz --hook
       env:
         LEFTHOOK: "0"
 
 commit-msg:
   jobs:
     - name: "commit message check"
-      run: bunx commitlint --edit {1}
+      run: bunx commitlint --edit "{1}"

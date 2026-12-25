@@ -6,14 +6,17 @@ import { log, spinner } from "@clack/prompts";
 import { logger } from "@/utils/logger";
 
 type Download = {
-  from: string;
+  from: string | string[];
   to: string;
   action?: (content: string) => string | Promise<string>;
 };
 
 const downloads: Record<string, Download> = {
   spicetify: {
-    from: "https://raw.githubusercontent.com/spicetify/cli/main/globals.d.ts",
+    from: [
+      "https://raw.githubusercontent.com/spicetify/cli/refs/heads/main/globals.d.ts",
+      "https://cdn.jsdelivr.net/gh/spicetify/cli@refs/heads/main/globals.d.ts",
+    ],
     to: "./src/types/spicetify.d.ts",
     action: (content) =>
       content
@@ -63,27 +66,39 @@ async function downloadFile(
   isUpdating: boolean,
   cwd: string,
 ): Promise<string | null> {
-  try {
-    const res = await fetch(from, { signal: AbortSignal.timeout(15_000) });
-    if (!res.ok) {
-      throw new Error(`HTTP Error: ${res.status} ${res.statusText}`);
+  const urls = Array.isArray(from) ? from : [from];
+  const failures: string[] = [];
+
+  for (const url of urls) {
+    try {
+      // eslint-disable-next-line no-await-in-loop -- fallback URLs must be tried sequentially
+      const res = await fetch(url, { signal: AbortSignal.timeout(15_000) });
+      if (!res.ok) {
+        throw new Error(`HTTP Error: ${res.status} ${res.statusText}`);
+      }
+
+      // eslint-disable-next-line no-await-in-loop
+      let text = await res.text();
+
+      if (action) {
+        // eslint-disable-next-line no-await-in-loop
+        text = await action(text);
+      }
+
+      const fullPath = join(cwd, to);
+      // eslint-disable-next-line no-await-in-loop
+      await mkdir(dirname(fullPath), { recursive: true });
+      // eslint-disable-next-line no-await-in-loop
+      await writeFile(fullPath, text, "utf8");
+
+      const actionLog = isUpdating ? "updated" : "created";
+      logger.log(`${name}.d.ts ${actionLog} (${url} -> ${fullPath})`);
+      return null;
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      failures.push(`${url}: ${message}`);
     }
-
-    let text = await res.text();
-
-    if (action) {
-      text = await action(text);
-    }
-
-    const fullPath = join(cwd, to);
-    await mkdir(dirname(fullPath), { recursive: true });
-    await writeFile(fullPath, text, "utf8");
-
-    const actionLog = isUpdating ? "updated" : "created";
-    logger.log(`${name}.d.ts ${actionLog} (${from} -> ${fullPath})`);
-    return null;
-  } catch (e) {
-    const message = e instanceof Error ? e.message : String(e);
-    return `${name}.d.ts: ${message}`;
   }
+
+  return `${name}.d.ts: ${failures.join("; ")}`;
 }

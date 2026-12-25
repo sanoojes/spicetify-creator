@@ -32,7 +32,7 @@ Scaffolds a new Spicetify project. With `-y, --yes`, defaults are `./`, `extensi
 
 ## `sc update-types`
 
-Downloads `https://raw.githubusercontent.com/spicetify/cli/main/globals.d.ts` into `./src/types/spicetify.d.ts` and maps `Spicetify.React`, `Spicetify.ReactDOM`, `Spicetify.ReactJSX`, and `Spicetify.ReactDOMServer` to your React type definitions.
+Downloads `https://raw.githubusercontent.com/spicetify/cli/refs/heads/main/globals.d.ts` (falling back to `https://cdn.jsdelivr.net/gh/spicetify/cli@refs/heads/main/globals.d.ts`) into `./src/types/spicetify.d.ts` and maps `Spicetify.React`, `Spicetify.ReactDOM`, `Spicetify.ReactJSX`, and `Spicetify.ReactDOMServer` to your React type definitions.
 
 Sets exit code `1` if downloading fails.
 
@@ -52,24 +52,26 @@ Without `--all`, must be run in a project root with `vite.config` (removes that 
 
 Generates or validates the Spicetify Marketplace `manifest.json` in the repository root using your `vite.config` (when present), `package.json`, and project assets.
 
-| Flag                   | Description                                                                            |
-| ---------------------- | -------------------------------------------------------------------------------------- |
-| `-c, --check`          | Validate an existing `manifest.json` schema and referenced local files without writing |
-| `-f, --file <path>`    | Target `manifest.json` path (defaults to `<repoRoot>/manifest.json`)                   |
-| `-t, --type <name>`    | Project type (`extension`, `theme`, `custom-app`); overrides `vite.config` when set    |
-| `--name <name>`        | Override Marketplace entry name                                                        |
-| `--description <text>` | Override Marketplace description                                                       |
-| `--preview <path>`     | Override preview image path or URL                                                     |
-| `--main <path>`        | Override extension main `.js` path or URL                                              |
-| `--usercss <path>`     | Override theme `user.css` path or URL                                                  |
-| `--schemes <path>`     | Override theme `color.ini` path or URL                                                 |
-| `--readme <path>`      | Override README path or URL                                                            |
-| `--branch [name]`      | Set branch name (auto-detects current Git branch when passed without value)            |
-| `--tag <tags...>`      | Tags to show along with the Marketplace card                                           |
-| `--include <urls...>`  | Extension URLs to include with a theme                                                 |
-| `--base-url <url>`     | Hosted base URL (e.g. GitHub Pages `/spice` subpath) for built files                   |
-| `--merge`              | Merge into existing `manifest.json` as an array entry                                  |
-| `--dry-run`            | Print generated `manifest.json` to `stdout` without writing (warnings go to `stderr`)  |
+| Flag                   | Description                                                                                        |
+| ---------------------- | -------------------------------------------------------------------------------------------------- |
+| `-c, --check`          | Validate an existing `manifest.json` schema and referenced local files without writing             |
+| `--collect`            | Collect workspace `marketplace.manifest.json` fragments into sorted root `manifest.json` (CI-safe) |
+| `--out-dir <dir>`      | Build output directory to scan for fragments when using `--collect` (default: `dist`)              |
+| `-f, --file <path>`    | Target `manifest.json` path (defaults to `<repoRoot>/manifest.json`)                               |
+| `-t, --type <name>`    | Project type (`extension`, `theme`, `custom-app`); overrides `vite.config` when set                |
+| `--name <name>`        | Override Marketplace entry name                                                                    |
+| `--description <text>` | Override Marketplace description                                                                   |
+| `--preview <path>`     | Override preview image path or URL                                                                 |
+| `--main <path>`        | Override extension main `.js` path or URL                                                          |
+| `--usercss <path>`     | Override theme `user.css` path or URL                                                              |
+| `--schemes <path>`     | Override theme `color.ini` path or URL                                                             |
+| `--readme <path>`      | Override README path or URL                                                                        |
+| `--branch [name]`      | Set branch name (auto-detects current Git branch when passed without value)                        |
+| `--tag <tags...>`      | Tags to show along with the Marketplace card                                                       |
+| `--include <urls...>`  | Extension URLs to include with a theme                                                             |
+| `--base-url <url>`     | Hosted base URL (e.g. GitHub Pages `/spice` subpath) for built files                               |
+| `--merge`              | Merge into existing `manifest.json` as an array entry                                              |
+| `--dry-run`            | Print generated `manifest.json` to `stdout` without writing (warnings go to `stderr`)              |
 
 ## `sc preview [root]`
 

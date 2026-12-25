@@ -45,32 +45,47 @@ afterEach(() => {
 });
 
 describe("updateTypes", () => {
-  it("returns errors and calls spinner error when download fails", async () => {
+  it("returns errors and calls spinner error when all download URLs fail", async () => {
     const dir = mkdtempSync(join(tmpdir(), "sc-types-fail-"));
     tempDirs.push(dir);
 
-    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-      new Response(null, { status: 503, statusText: "Service Unavailable" }),
-    );
+    vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(new Response(null, { status: 503, statusText: "Service Unavailable" }))
+      .mockResolvedValueOnce(new Response(null, { status: 502, statusText: "Bad Gateway" }));
 
     const errors = await updateTypes(false, dir);
 
-    expect(errors).toEqual(["spicetify.d.ts: HTTP Error: 503 Service Unavailable"]);
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toContain("HTTP Error: 503 Service Unavailable");
+    expect(errors[0]).toContain("HTTP Error: 502 Bad Gateway");
     expect(spinnerMock.error).toHaveBeenCalledWith("Failed to create types");
     expect(spinnerMock.stop).not.toHaveBeenCalled();
   });
 
-  it("writes transformed types on success", async () => {
+  it("falls back to jsDelivr when raw GitHub fails and writes transformed types", async () => {
     const dir = mkdtempSync(join(tmpdir(), "sc-types-ok-"));
     tempDirs.push(dir);
 
-    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-      new Response("const React: any;\nconst ReactDOM: any;", { status: 200 }),
-    );
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockRejectedValueOnce(new Error("timeout"))
+      .mockResolvedValueOnce(
+        new Response("const React: any;\nconst ReactDOM: any;", { status: 200 }),
+      );
 
     const errors = await updateTypes(false, dir);
 
     expect(errors).toEqual([]);
+    expect(fetchSpy).toHaveBeenNthCalledWith(
+      1,
+      "https://raw.githubusercontent.com/spicetify/cli/refs/heads/main/globals.d.ts",
+      expect.any(Object),
+    );
+    expect(fetchSpy).toHaveBeenNthCalledWith(
+      2,
+      "https://cdn.jsdelivr.net/gh/spicetify/cli@refs/heads/main/globals.d.ts",
+      expect.any(Object),
+    );
     expect(spinnerMock.stop).toHaveBeenCalledWith("Created Types!");
     expect(readFileSync(join(dir, "src/types/spicetify.d.ts"), "utf8")).toContain(
       'const React: typeof import("react");',

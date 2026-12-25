@@ -218,7 +218,7 @@ Marketplace lets users browse custom apps, while installation stays manual via y
 
 ## Monorepos
 
-To publish multiple creations from subdirectories in a single repository, Marketplace supports a JSON array in `<repoRoot>/manifest.json`. Set `mode: "merge"` in each package's config so `vite build` (or `sc manifest --merge`) upserts that package's entry by `name` with paths relative to the Git repository root:
+To publish multiple creations from subdirectories in a single repository, Marketplace supports a JSON array in `<repoRoot>/manifest.json`. Set `mode: "merge"` in each package's config so `vite build` (or `sc manifest --merge`) upserts that package's entry by `(name, type)` with paths relative to the Git repository root (for parallel workspace builds, use `mode: "fragment"` and `sc manifest --collect` — see [Monorepos](#monorepos) below):
 
 ```ts title="packages/hide-podcasts/vite.config.ts"
 import { defineConfig } from "vite";
@@ -457,6 +457,35 @@ jobs:
   Because files copy into `_site/${SPICE_SUBPATH}`, you can also copy docs or landing page files
   into `_site/` in the same workflow without collisions. If you prefer not to use GitHub Pages at
   all, you can simply commit `/dist` on `main` (or push builds to a separate `branch: "dist"`).
+</Aside>
+
+## Monorepos
+
+For parallel workspace builds (Turborepo, Bun, pnpm), avoid `mode: "merge"` because multiple builds writing the same root `manifest.json` concurrently can race. Instead, set `mode: "fragment"` in each package's `vite.config.ts`:
+
+```ts title="packages/my-ext/vite.config.ts"
+spicetify({
+  type: "extension",
+  marketplace: {
+    mode: "fragment",
+  },
+});
+```
+
+Each package emits `<outDir>/marketplace.manifest.json`. Collect all workspace fragments once after the build finishes, sorted deterministically by `(type, name)` with stale entries pruned:
+
+```sh
+turbo run build
+sc manifest --collect
+sc manifest --check
+```
+
+`sc manifest --collect` reads `workspaces` globs from the root `package.json`, validates every fragment and referenced file, rejects duplicate `(type, name)` entries, and writes `<repoRoot>/manifest.json` atomically.
+
+<Aside type="note" title="Linked workspace dependencies in Vite dev">
+  Vite treats linked ESM workspace packages as source code (no pre-bundling, instant HMR). If you
+  share a **CommonJS** internal workspace package, add it to `optimizeDeps.include` in that
+  package's `vite.config.ts` and restart Vite with `--force` after editing it.
 </Aside>
 
 ## Snippets

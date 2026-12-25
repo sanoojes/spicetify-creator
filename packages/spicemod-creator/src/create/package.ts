@@ -89,6 +89,8 @@ export function createPackageJSON(options: Options): PackageJSON {
       build: "vite build",
       preview: "sc preview --build",
       "preview:clear": "sc preview --clear",
+      manifest: "sc manifest",
+      "manifest:check": "sc manifest --check",
       "update-types": "sc update-types",
       "clean-spice": "sc clean-spicetify --all",
     },

@@ -1,7 +1,8 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 
+import { globSync } from "tinyglobby";
 import * as v from "valibot";
 
 import {
@@ -567,6 +568,23 @@ export function resolveMarketplaceEntry(input: ResolveMarketplaceInput): Resolve
   };
 }
 
+export const MARKETPLACE_FRAGMENT_FILE = "marketplace.manifest.json";
+
+const ENTRY_TYPE_ORDER: Record<"extension" | "theme" | "custom-app", number> = {
+  extension: 0,
+  theme: 1,
+  "custom-app": 2,
+};
+
+function compareMarketplaceEntries(
+  a: MarketplaceManifestEntry,
+  b: MarketplaceManifestEntry,
+): number {
+  const typeDiff = ENTRY_TYPE_ORDER[getEntryType(a)] - ENTRY_TYPE_ORDER[getEntryType(b)];
+  if (typeDiff !== 0) return typeDiff;
+  return a.name.localeCompare(b.name);
+}
+
 function getEntryType(entry: MarketplaceManifestEntry): "theme" | "extension" | "custom-app" {
   if ("usercss" in entry || "schemes" in entry || "include" in entry) return "theme";
   if ("main" in entry) return "extension";
@@ -711,8 +729,171 @@ export function writeMarketplaceManifestFile(
 ): string {
   const content = serializeManifestDocument(doc);
   mkdirp(dirname(outFileAbs));
-  writeFileSync(outFileAbs, content, "utf8");
+  const tmpPath = `${outFileAbs}.tmp-${process.pid}-${Math.random().toString(36).slice(2, 8)}`;
+  writeFileSync(tmpPath, content, "utf8");
+  renameSync(tmpPath, outFileAbs);
   return content;
+}
+
+type CollectWorkspaceManifestsOptions = {
+  repoRoot: string;
+  outFileAbs: string;
+  outDir?: string;
+  write?: boolean;
+};
+
+type CollectWorkspaceManifestsResult = {
+  manifest?: MarketplaceManifestFile;
+  content?: string;
+  outFileAbs: string;
+  repoRoot: string;
+  fragmentFiles: string[];
+  warnings: string[];
+  errors: string[];
+};
+
+function readWorkspaceGlobs(repoRoot: string): string[] {
+  const pkgPath = resolve(repoRoot, "package.json");
+  if (!existsSync(pkgPath)) return [];
+  let raw: { workspaces?: unknown } | undefined;
+  try {
+    raw = JSON.parse(readFileSync(pkgPath, "utf8")) as { workspaces?: unknown };
+  } catch {
+    return [];
+  }
+  if (!raw?.workspaces) return [];
+  if (Array.isArray(raw.workspaces)) {
+    return raw.workspaces.filter((item): item is string => typeof item === "string");
+  }
+  if (
+    typeof raw.workspaces === "object" &&
+    raw.workspaces !== null &&
+    "packages" in raw.workspaces &&
+    Array.isArray((raw.workspaces as { packages?: unknown }).packages)
+  ) {
+    return (raw.workspaces as { packages: unknown[] }).packages.filter(
+      (item): item is string => typeof item === "string",
+    );
+  }
+  return [];
+}
+
+function validateEntryResources(
+  entry: MarketplaceManifestEntry,
+  repoRoot: string,
+  prefix: string,
+  errors: string[],
+  warnings: string[],
+): void {
+  const record = entry as Record<string, unknown>;
+  for (const field of RESOURCE_FIELDS) {
+    const value = record[field];
+    if (typeof value !== "string" || isHttpUrl(value)) continue;
+    const absTarget = resolve(repoRoot, value);
+    const label = prefix ? `${prefix}.${field}` : field;
+    if (!existsSync(absTarget)) {
+      errors.push(`${label}: referenced file "${value}" does not exist at ${absTarget}`);
+    } else if (isGitIgnored(absTarget, repoRoot)) {
+      warnings.push(
+        `${label}: "${value}" is matched by .gitignore and will not be available on GitHub unless published.`,
+      );
+    }
+  }
+}
+
+/**
+ * Collects per-package Marketplace fragments emitted with `mode: "fragment"`,
+ * validates every entry, sorts deterministically by `(type, name)`, and writes
+ * the combined root manifest atomically.
+ */
+export function collectWorkspaceManifestFragments(
+  options: CollectWorkspaceManifestsOptions,
+): CollectWorkspaceManifestsResult {
+  const { repoRoot, outFileAbs, outDir = "dist", write = true } = options;
+  const warnings: string[] = [];
+  const errors: string[] = [];
+
+  const workspaceGlobs = readWorkspaceGlobs(repoRoot);
+  if (workspaceGlobs.length === 0) {
+    return {
+      outFileAbs,
+      repoRoot,
+      fragmentFiles: [],
+      warnings,
+      errors: [`No "workspaces" globs found in ${resolve(repoRoot, "package.json")}.`],
+    };
+  }
+
+  const patterns = workspaceGlobs.map((ws) => {
+    const normalized = ws.replace(/\\/g, "/").replace(/\/+$/, "");
+    return `${normalized}/${outDir}/${MARKETPLACE_FRAGMENT_FILE}`;
+  });
+  const fragmentFiles = globSync(patterns, {
+    cwd: repoRoot,
+    absolute: true,
+    ignore: ["**/node_modules/**"],
+  }).sort();
+
+  if (fragmentFiles.length === 0) {
+    return {
+      outFileAbs,
+      repoRoot,
+      fragmentFiles,
+      warnings,
+      errors: [
+        `No "${outDir}/${MARKETPLACE_FRAGMENT_FILE}" fragments found matching workspaces (${workspaceGlobs.join(", ")}). Build workspaces with marketplace.mode: "fragment" first.`,
+      ],
+    };
+  }
+
+  const seen = new Map<string, string>();
+  const entries: MarketplaceManifestEntry[] = [];
+
+  for (const file of fragmentFiles) {
+    const relFile = normalizePosix(relative(repoRoot, file));
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(readFileSync(file, "utf8")) as unknown;
+    } catch (err) {
+      errors.push(`${relFile}: invalid JSON: ${err instanceof Error ? err.message : String(err)}`);
+      continue;
+    }
+
+    const list = Array.isArray(parsed) ? parsed : [parsed];
+    for (const [idx, rawEntry] of list.entries()) {
+      const checked = parseMarketplaceEntry(rawEntry);
+      const label = list.length > 1 ? `${relFile}[${idx}]` : relFile;
+      if (!checked.success) {
+        errors.push(...formatValiIssues(checked.issues, label));
+        continue;
+      }
+
+      const entry = checked.output;
+      const key = `${getEntryType(entry)}:${entry.name}`;
+      const existingSource = seen.get(key);
+      if (existingSource) {
+        errors.push(
+          `${label}: duplicate ${getEntryType(entry)} entry "${entry.name}" (already defined in ${existingSource}).`,
+        );
+        continue;
+      }
+      seen.set(key, label);
+      validateEntryResources(entry, repoRoot, label, errors, warnings);
+      entries.push(entry);
+    }
+  }
+
+  if (errors.length > 0) {
+    return { outFileAbs, repoRoot, fragmentFiles, warnings, errors };
+  }
+
+  entries.sort(compareMarketplaceEntries);
+  const doc: MarketplaceManifestFile = entries.length === 1 ? entries[0]! : entries;
+  const content = write
+    ? writeMarketplaceManifestFile(outFileAbs, doc)
+    : serializeManifestDocument(doc);
+
+  return { manifest: doc, content, outFileAbs, repoRoot, fragmentFiles, warnings, errors };
 }
 
 export type GenerateMarketplaceManifestOptions = {

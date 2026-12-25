@@ -5,8 +5,10 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { resolveSpicetifyConfig } from "@/config";
 import {
+  collectWorkspaceManifestFragments,
   composeManifestDocument,
   generateMarketplaceManifest,
+  MARKETPLACE_FRAGMENT_FILE,
   parsePackageAuthors,
   resolveMarketplaceEntry,
   validateMarketplaceManifestFile,
@@ -276,5 +278,82 @@ describe("marketplace/manifest", () => {
     expect(esmExtRes.entry).toMatchObject({
       main: "https://user.github.io/pages-ext/spice/pages-ext.mjs",
     });
+  });
+
+  it("collects workspace fragments deterministically and rejects duplicate (type, name)", () => {
+    const repoRoot = createTempRepo({
+      "package.json": JSON.stringify({
+        name: "mono",
+        private: true,
+        workspaces: ["packages/*"],
+      }),
+      "packages/ext-b/assets/preview.png": "png",
+      "packages/ext-b/README.md": "# Ext B",
+      "packages/ext-b/dist/ext-b.mjs": "export {};",
+      [`packages/ext-b/dist/${MARKETPLACE_FRAGMENT_FILE}`]: JSON.stringify({
+        name: "shared",
+        description: "Extension",
+        preview: "packages/ext-b/assets/preview.png",
+        readme: "packages/ext-b/README.md",
+        main: "packages/ext-b/dist/ext-b.mjs",
+      }),
+      "packages/theme-a/assets/preview.png": "png",
+      "packages/theme-a/README.md": "# Theme A",
+      "packages/theme-a/dist/user.css": "body{}",
+      "packages/theme-a/src/color.ini": "[Base]\nmain = 111111\n",
+      [`packages/theme-a/dist/${MARKETPLACE_FRAGMENT_FILE}`]: JSON.stringify({
+        name: "shared",
+        description: "Theme",
+        preview: "packages/theme-a/assets/preview.png",
+        readme: "packages/theme-a/README.md",
+        usercss: "packages/theme-a/dist/user.css",
+        schemes: "packages/theme-a/src/color.ini",
+      }),
+      "packages/app-z/assets/preview.png": "png",
+      "packages/app-z/README.md": "# App Z",
+      [`packages/app-z/dist/${MARKETPLACE_FRAGMENT_FILE}`]: JSON.stringify({
+        name: "App Z",
+        description: "Custom App",
+        preview: "packages/app-z/assets/preview.png",
+        readme: "packages/app-z/README.md",
+      }),
+    });
+
+    const outFileAbs = join(repoRoot, "manifest.json");
+    const collected = collectWorkspaceManifestFragments({ repoRoot, outFileAbs });
+    expect(collected.errors).toEqual([]);
+    expect(collected.fragmentFiles).toHaveLength(3);
+    const parsed = JSON.parse(readFileSync(outFileAbs, "utf8")) as Array<{
+      name: string;
+      main?: string;
+      usercss?: string;
+    }>;
+    // Sorted by type (extension, theme, custom-app) then name
+    expect(parsed.map((e) => e.name)).toEqual(["shared", "shared", "App Z"]);
+    expect(parsed[0]?.main).toBe("packages/ext-b/dist/ext-b.mjs");
+    expect(parsed[1]?.usercss).toBe("packages/theme-a/dist/user.css");
+
+    // Duplicate (type, name) across two fragments fails clearly
+    writeFileSync(
+      join(repoRoot, `packages/ext-b/dist/${MARKETPLACE_FRAGMENT_FILE}`),
+      JSON.stringify([
+        {
+          name: "shared",
+          description: "Dup 1",
+          preview: "packages/ext-b/assets/preview.png",
+          readme: "packages/ext-b/README.md",
+          main: "packages/ext-b/dist/ext-b.mjs",
+        },
+        {
+          name: "shared",
+          description: "Dup 2",
+          preview: "packages/ext-b/assets/preview.png",
+          readme: "packages/ext-b/README.md",
+          main: "packages/ext-b/dist/ext-b.mjs",
+        },
+      ]),
+    );
+    const dup = collectWorkspaceManifestFragments({ repoRoot, outFileAbs, write: false });
+    expect(dup.errors.join("\n")).toMatch(/duplicate extension entry "shared"/);
   });
 });

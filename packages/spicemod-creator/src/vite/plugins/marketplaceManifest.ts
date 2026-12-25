@@ -8,6 +8,7 @@ import { PREVIEW_GLOBS, README_GLOBS, THEME_SCHEMES_GLOBS } from "@/config/globs
 import type { ResolvedSpicetifyConfig } from "@/config/schema";
 import {
   composeManifestDocument,
+  MARKETPLACE_FRAGMENT_FILE,
   resolveMarketplaceEntry,
   resolveMarketplaceManifestPath,
   resolveRepoRoot,
@@ -201,7 +202,10 @@ export function marketplaceManifestPlugin(getConfig: () => ResolvedSpicetifyConf
       resetBundleAccumulators(state);
 
       const repoRoot = resolveRepoRoot(viteRoot, cfg.marketplace.rootDir);
-      const outFileAbs = resolveMarketplaceManifestPath(viteRoot, repoRoot, cfg.marketplace);
+      const isFragment = cfg.marketplace.mode === "fragment";
+      const outFileAbs = isFragment
+        ? resolve(outDir, MARKETPLACE_FRAGMENT_FILE)
+        : resolveMarketplaceManifestPath(viteRoot, repoRoot, cfg.marketplace);
       const relToOutDir = isInsideDir(outFileAbs, outDir);
       const collisionError = getCollisionError(
         cfg,
@@ -238,7 +242,7 @@ export function marketplaceManifestPlugin(getConfig: () => ResolvedSpicetifyConf
       }
 
       const doc = composeManifestDocument(resolved.entry, outFileAbs, {
-        mode: cfg.marketplace.mode,
+        mode: isFragment ? "single" : cfg.marketplace.mode,
         extraEntries: cfg.marketplace.entries,
       });
 

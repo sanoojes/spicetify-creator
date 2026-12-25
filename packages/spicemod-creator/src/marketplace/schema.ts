@@ -133,7 +133,7 @@ const MarketplaceManifestEntrySchema = v.union([
   MarketplaceCustomAppManifestSchema,
 ]);
 
-const MarketplaceModeSchema = v.picklist(["single", "merge"]);
+const MarketplaceModeSchema = v.picklist(["single", "merge", "fragment"]);
 export type MarketplaceManifestMode = v.InferOutput<typeof MarketplaceModeSchema>;
 
 export const MarketplaceOptionsSchema = v.object({

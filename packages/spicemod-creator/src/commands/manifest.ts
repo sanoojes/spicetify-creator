@@ -9,6 +9,7 @@ import type { ResolvedSpicetifyConfig, SpicetifyType } from "@/config/schema";
 import { CHECK, CROSS, DOCS_LINK, WARN } from "@/constants";
 import { env } from "@/env";
 import {
+  collectWorkspaceManifestFragments,
   generateMarketplaceManifest,
   resolveRepoRoot,
   validateMarketplaceManifestFile,
@@ -26,9 +27,11 @@ const TOPIC_BY_TYPE: Record<SpicetifyType, string> = {
 
 const ManifestCliOptionsSchema = v.object({
   check: v.optional(v.boolean()),
+  collect: v.optional(v.boolean()),
   dryRun: v.optional(v.boolean()),
   merge: v.optional(v.boolean()),
   file: v.optional(v.string()),
+  outDir: v.optional(v.string()),
   type: v.optional(v.picklist(templateTypes)),
   name: v.optional(v.string()),
   description: v.optional(v.string()),
@@ -156,6 +159,11 @@ const typeOption = new Option(
 export const manifestCommand = new Command("manifest")
   .description("Generate or validate Spicetify Marketplace manifest.json")
   .option("-c, --check", "Validate an existing manifest.json without writing")
+  .option(
+    "--collect",
+    "Collect workspace marketplace.manifest.json fragments into root manifest.json",
+  )
+  .option("--out-dir <dir>", "Build output directory to scan for fragments (default: dist)")
   .option("-f, --file <path>", "Path to manifest.json (defaults to <repoRoot>/manifest.json)")
   .addOption(typeOption)
   .option("--name <name>", "Override Marketplace entry name")
@@ -190,6 +198,42 @@ Docs: ${DOCS_LINK}guides/publishing-to-marketplace/#cli-sc-manifest`,
 
       if (opts.check) {
         runManifestCheck(cwd, repoRoot, opts.file);
+        return;
+      }
+
+      if (opts.collect) {
+        const outFileAbs = opts.file ? resolve(cwd, opts.file) : resolve(repoRoot, "manifest.json");
+        const collected = collectWorkspaceManifestFragments({
+          repoRoot,
+          outFileAbs,
+          outDir: opts.outDir,
+          write: !opts.dryRun,
+        });
+
+        if (
+          reportManifestDiagnostics(
+            collected.warnings,
+            collected.errors,
+            collected.errors.length > 0 || !collected.content,
+            "Failed to collect Marketplace manifest fragments:",
+          )
+        ) {
+          return;
+        }
+
+        if (opts.dryRun) {
+          console.log(collected.content);
+          return;
+        }
+
+        if (!env.quiet) {
+          const relOut = normalizePosix(relative(cwd, collected.outFileAbs)) || "manifest.json";
+          console.log(
+            pc.green(
+              `${CHECK} Collected ${collected.fragmentFiles.length} fragment(s) into ${pc.bold(relOut)}`,
+            ),
+          );
+        }
         return;
       }
 

@@ -17,9 +17,7 @@ export const runCommand = async (
 ) => {
   try {
     p.intro(
-      typeof options.message !== "function"
-        ? `${name} ${pc.gray(`(v${version})`)}`
-        : options.message({ name, version }),
+      options.message ? options.message({ name, version }) : `${name} ${pc.gray(`(v${version})`)}`,
     );
 
     await action();

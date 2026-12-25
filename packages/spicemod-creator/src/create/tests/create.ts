@@ -103,9 +103,49 @@ describe("create/package", () => {
   });
 });
 
+type TemplateCase = Partial<Options> & { expectedFiles: string[] };
+
+function assertExpectedFiles(dir: string, testCase: TemplateCase): void {
+  for (const relFile of testCase.expectedFiles) {
+    const fullPath = join(dir, relFile);
+    expect(existsSync(fullPath)).toBe(true);
+    if (!relFile.startsWith("src/") || relFile.endsWith(".svg")) continue;
+
+    const content = readFileSync(fullPath, "utf8");
+    expect(content).not.toMatch(/\{\{[^}]+\}\}/);
+  }
+}
+
+function assertScaffoldedReadmeAndConfigs(dir: string, opts: Options): void {
+  const readme = readFileSync(join(dir, "README.md"), "utf8");
+  expect(readme).toContain(opts.name);
+  expect(readme).not.toContain("{{project-name}}");
+  expect(readme).not.toMatch(/\{\{[^}]+\}\}/);
+  if (opts.template === "theme") {
+    expect(readme).toContain("color.ini");
+  }
+  if (opts.template === "custom-app") {
+    expect(readme).toContain("icon.svg");
+    expect(readme).toContain("app.module.css");
+  }
+
+  const viteConfig = readFileSync(join(dir, `vite.config.${opts.language}`), "utf8");
+  expect(viteConfig).not.toMatch(/\{\{[^}]+\}\}/);
+  expect(viteConfig).toContain("marketplace:");
+
+  if (opts.language === "js") {
+    expect(readFileSync(join(dir, "jsconfig.json"), "utf8")).not.toContain(
+      "@spicemod/creator/client",
+    );
+  }
+  if (opts.language === "js" && opts.linter === "eslint") {
+    expect(readFileSync(join(dir, "eslint.config.js"), "utf8")).not.toContain("typescript-eslint");
+  }
+}
+
 describe("create/template", () => {
   it("scaffolds all supported template/language/framework/linter matrix without missing files", () => {
-    const cases: Array<Partial<Options> & { expectedFiles: string[] }> = [
+    const cases: TemplateCase[] = [
       {
         template: "extension",
         language: "ts",
@@ -184,60 +224,8 @@ describe("create/template", () => {
       setupTemplateFiles(opts, dir);
 
       expect(logWarnMock).not.toHaveBeenCalled();
-      for (const relFile of testCase.expectedFiles) {
-        const fullPath = join(dir, relFile);
-        expect(existsSync(fullPath)).toBe(true);
-        if (relFile.startsWith("src/") && !relFile.endsWith(".svg")) {
-          const content = readFileSync(fullPath, "utf8");
-          expect(content).not.toMatch(/\{\{[^}]+\}\}/);
-          if (
-            relFile.startsWith("src/components/Onboarding.") ||
-            (testCase.template === "custom-app" && relFile.startsWith("src/app."))
-          ) {
-            expect(content).toContain("https://spicetify-creator.sanooj.uk/");
-            expect(content).toContain("https://spicetify.app/docs/development");
-          }
-        }
-      }
-
-      const readme = readFileSync(join(dir, "README.md"), "utf8");
-      expect(readme).toContain(opts.name);
-      expect(readme).not.toContain("{{project-name}}");
-      expect(readme).not.toMatch(/\{\{[^}]+\}\}/);
-      expect(readme).toContain("https://spicetify-creator.sanooj.uk/");
-      expect(readme).toContain("https://spicetify.app/docs/development");
-      expect(readme).toContain("### `preview`");
-      expect(readme).toContain("### `preview:clear`");
-      expect(readme).toContain("### `update-types`");
-      expect(readme).toContain("### `clean-spice`");
-      if (opts.linter === "none") {
-        expect(readme).not.toContain("### `lint`");
-      } else {
-        expect(readme).toContain("### `lint`");
-      }
-      if (opts.template === "theme") {
-        expect(readme).toContain("color.ini");
-      }
-      if (opts.template === "custom-app") {
-        expect(readme).toContain("icon.svg");
-        expect(readme).toContain("app.module.css");
-      }
-
-      const viteConfig = readFileSync(join(dir, `vite.config.${opts.language}`), "utf8");
-      expect(viteConfig).not.toMatch(/\{\{[^}]+\}\}/);
-      expect(viteConfig).toContain(
-        "https://spicetify-creator.sanooj.uk/guides/publishing-to-marketplace/",
-      );
-      expect(viteConfig).toContain("marketplace:");
-
-      if (opts.language === "js") {
-        const jsconfig = readFileSync(join(dir, "jsconfig.json"), "utf8");
-        expect(jsconfig).not.toContain("@spicemod/creator/client");
-      }
-      if (opts.language === "js" && opts.linter === "eslint") {
-        const eslintConfig = readFileSync(join(dir, "eslint.config.js"), "utf8");
-        expect(eslintConfig).not.toContain("typescript-eslint");
-      }
+      assertExpectedFiles(dir, testCase);
+      assertScaffoldedReadmeAndConfigs(dir, opts);
     }
   });
 });

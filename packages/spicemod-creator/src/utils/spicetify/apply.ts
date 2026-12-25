@@ -15,6 +15,7 @@ import {
   getThemesDir,
   runSpice,
 } from "@/utils/spicetify";
+import { assertSpiceSuccess } from "@/utils/spicetify/backupState";
 import type { SpicetifyConfig } from "@/utils/spicetify/schema";
 
 type ApplyLogger = ReturnType<typeof createLogger>;
@@ -83,17 +84,21 @@ function captureSpicetifySnapshot(
   };
 }
 
+function runSpiceChecked(args: string[]): void {
+  assertSpiceSuccess(args, runSpice(args));
+}
+
 function restoreSpicetifySnapshot(snapshot: SpicetifyConfigSnapshot): void {
   if (snapshot.type === "theme") {
-    runSpice(["config", CONFIG_KEY_BY_TYPE.theme, snapshot.defaultTheme]);
+    runSpiceChecked(["config", CONFIG_KEY_BY_TYPE.theme, snapshot.defaultTheme]);
     if (snapshot.defaultColorScheme !== undefined) {
-      runSpice(["config", "color_scheme", snapshot.defaultColorScheme]);
+      runSpiceChecked(["config", "color_scheme", snapshot.defaultColorScheme]);
     }
     return;
   }
 
   if (!snapshot.wasEnabled) {
-    runSpice(["config", CONFIG_KEY_BY_TYPE[snapshot.type], `${snapshot.identifier}-`]);
+    runSpiceChecked(["config", CONFIG_KEY_BY_TYPE[snapshot.type], `${snapshot.identifier}-`]);
   }
 }
 
@@ -131,9 +136,9 @@ export async function setupSpicetifyApply(
     options.colorScheme ?? (config.type === "theme" ? config.colorScheme : undefined);
   const snapshot = captureSpicetifySnapshot(spiceConfig, config, identifier, activeColorScheme);
 
-  runSpice(["config", CONFIG_KEY_BY_TYPE[config.type], identifier]);
+  runSpiceChecked(["config", CONFIG_KEY_BY_TYPE[config.type], identifier]);
   if (config.type === "theme" && activeColorScheme) {
-    runSpice(["config", "color_scheme", activeColorScheme]);
+    runSpiceChecked(["config", "color_scheme", activeColorScheme]);
   }
 
   if (options.registerSignalCleanup && config.type !== "extension") {
@@ -167,14 +172,19 @@ export async function copyEntriesToSpicetifyDir(
 }
 
 export function applySpicetifyChanges(logger: ApplyLogger): boolean {
-  const { stdout, stderr, status, error } = runSpice(["apply"]);
-  if (!error && status === 0) return true;
+  const args = ["apply"];
+  const result = runSpice(args);
+  if (!result.error && result.status === 0) return true;
 
-  logger.error(
-    pc.red(`${CROSS} Spicetify apply failed:`),
-    stdout,
-    stderr || error?.message || `exit code ${status}`,
-  );
+  const errCode = (result.error as NodeJS.ErrnoException | undefined)?.code;
+  const detail =
+    errCode === "ENOENT"
+      ? "Spicetify CLI not found. Install Spicetify or set SPICETIFY_BIN."
+      : result.stderr?.trim() || result.error?.message || `exit code ${result.status}`;
+  logger.error(pc.red(`${CROSS} Spicetify apply failed (spicetify ${args.join(" ")}):`), detail);
+  if (result.stdout?.trim()) {
+    logger.error(result.stdout.trim());
+  }
   return false;
 }
 

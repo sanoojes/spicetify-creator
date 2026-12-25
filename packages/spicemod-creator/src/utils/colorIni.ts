@@ -58,6 +58,7 @@ export function normalizeHexColor(
 
 type ColorIniParserState = {
   schemes: ColorIniSchemes;
+  sectionLines: Map<string, number>;
   errors: ColorIniDiagnostic[];
   warnings: ColorIniDiagnostic[];
   currentSection?: string;
@@ -84,7 +85,7 @@ function parseColorIniSection(
 
   const sectionName = match[1].trim();
   state.currentSection = sectionName;
-  if (state.schemes[sectionName]) {
+  if (Object.hasOwn(state.schemes, sectionName)) {
     state.warnings.push({
       line,
       column: rawLine.indexOf("[") + 1,
@@ -95,7 +96,8 @@ function parseColorIniSection(
     return;
   }
 
-  state.schemes[sectionName] = {};
+  state.schemes[sectionName] = Object.create(null);
+  state.sectionLines.set(sectionName, line);
 }
 
 function parseColorIniEntry(
@@ -119,10 +121,8 @@ function parseColorIniEntry(
 
   const key = rawLine.slice(0, eqIdx).trim();
   const rawRight = rawLine.slice(eqIdx + 1);
-  const semiIdx = rawRight.indexOf(";");
-  const rawVal = (semiIdx >= 0 ? rawRight.slice(0, semiIdx) : rawRight).trim();
-  const valueOffset = rawRight.search(/\S/);
-  const valueCol = valueOffset >= 0 ? eqIdx + 2 + valueOffset : eqIdx + 2;
+  const rawVal = rawRight.split(";", 1)[0]!.trim();
+  const valueCol = eqIdx + 2 + Math.max(0, rawRight.search(/\S/));
 
   if (!state.currentSection) {
     pushError(1, `Color key "${key || "(empty)"}" appears outside of any [SchemeName] section.`);
@@ -168,7 +168,7 @@ function appendColorIniWarnings(state: ColorIniParserState): void {
   for (const [name, values] of Object.entries(schemes)) {
     if (Object.keys(values).length === 0) {
       warnings.push({
-        line: 1,
+        line: state.sectionLines.get(name) ?? 1,
         column: 1,
         message: `Color scheme "[${name}]" defines no color keys.`,
         filePath,
@@ -179,7 +179,8 @@ function appendColorIniWarnings(state: ColorIniParserState): void {
 
 export function parseColorIni(source: string, filePath?: string): ColorIniParseResult {
   const state: ColorIniParserState = {
-    schemes: {},
+    schemes: Object.create(null),
+    sectionLines: new Map(),
     errors: [],
     warnings: [],
     filePath,

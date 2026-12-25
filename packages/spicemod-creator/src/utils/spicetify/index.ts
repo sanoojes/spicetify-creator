@@ -24,6 +24,30 @@ export const getCustomAppsDir = () => join(getSpiceDataPath(), "CustomApps");
 export const getExtensionDir = () => join(getSpiceDataPath(), "Extensions");
 export const getThemesDir = () => join(getSpiceDataPath(), "Themes");
 
+function formatSpiceCommandError(
+  bin: string,
+  args: string[],
+  result: ReturnType<typeof spawnSync>,
+): Error {
+  const errCode = (result.error as NodeJS.ErrnoException | undefined)?.code;
+  const cmd = `${bin} ${args.join(" ")}`;
+  if (errCode === "ENOENT") {
+    const err = new Error(
+      `Spicetify CLI not found ("${bin}"). Install Spicetify or set SPICETIFY_BIN to its path.`,
+      { cause: result.error },
+    );
+    (err as NodeJS.ErrnoException).code = "ENOENT";
+    return err;
+  }
+
+  const stderr = typeof result.stderr === "string" ? result.stderr.trim() : "";
+  const stdout = typeof result.stdout === "string" ? result.stdout.trim() : "";
+  const detail = stderr || stdout || result.error?.message || `exit code ${result.status}`;
+  return new Error(`Spicetify command failed (${cmd}): ${detail}`, {
+    cause: result.error,
+  });
+}
+
 function getSpiceConfigPath(): string {
   if (env.skipSpicetify) {
     throw new Error("Spicetify operations are disabled in CI");
@@ -32,13 +56,12 @@ function getSpiceConfigPath(): string {
   const cached = cachedConfigPaths.get(bin);
   if (cached) return cached;
 
-  const { stdout, stderr, status, error } = runSpice(["path", "-c"]);
-  if (error || status !== 0) {
-    throw new Error(
-      `Failed to locate Spicetify config: ${stderr || error?.message || `exit code ${status}`}`,
-    );
+  const args = ["path", "-c"];
+  const result = runSpice(args);
+  if (result.error || result.status !== 0) {
+    throw formatSpiceCommandError(bin, args, result);
   }
-  const configPath = stdout.trim();
+  const configPath = result.stdout.trim();
   cachedConfigPaths.set(bin, configPath);
   return configPath;
 }
@@ -64,13 +87,12 @@ function getSpiceDataPath(): string {
   const cached = cachedDataPaths.get(bin);
   if (cached) return cached;
 
-  const { stdout, stderr, status, error } = runSpice(["path", "userdata"]);
-  if (error || status !== 0) {
-    throw new Error(
-      `Failed to locate Spicetify userdata: ${stderr || error?.message || `exit code ${status}`}`,
-    );
+  const args = ["path", "userdata"];
+  const result = runSpice(args);
+  if (result.error || result.status !== 0) {
+    throw formatSpiceCommandError(bin, args, result);
   }
-  const dataPath = stdout.trim();
+  const dataPath = result.stdout.trim();
   cachedDataPaths.set(bin, dataPath);
   return dataPath;
 }
@@ -79,14 +101,11 @@ function validateSpicetify(bin: string) {
   if (env.skipSpicetify || validatedBins.has(bin)) {
     return;
   }
-  const result = spawnSync(bin, ["--version"], { encoding: "utf-8" });
+  const args = ["--version"];
+  const result = spawnSync(bin, args, { encoding: "utf-8" });
 
-  if (result.error) {
-    throw result.error;
-  }
-
-  if (result.status !== 0) {
-    throw new Error(`Invalid spicetify binary "${bin}": ${result.stderr || "unknown error"}`);
+  if (result.error || result.status !== 0) {
+    throw formatSpiceCommandError(bin, args, result);
   }
   validatedBins.add(bin);
 }

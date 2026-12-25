@@ -4,7 +4,7 @@ import { Command, Option } from "commander";
 import * as v from "valibot";
 
 import { templateTypes } from "@/choices";
-import { resolveSpicetifyConfig } from "@/config";
+import { getEnName, resolveSpicetifyConfig } from "@/config";
 import type { ResolvedSpicetifyConfig, SpicetifyType } from "@/config/schema";
 import { CHECK, CROSS, DOCS_LINK, WARN } from "@/constants";
 import { env } from "@/env";
@@ -49,20 +49,19 @@ async function resolveProjectConfig(
 ): Promise<ResolvedSpicetifyConfig> {
   const project = await resolveViteSpicetifyProject(cwd, "build");
   const meta = project?.meta;
-  if (meta) {
-    if (explicitType && explicitType !== meta.type) {
-      return resolveSpicetifyConfig(cwd, {
-        name: meta.name,
-        outDir: meta.outDir,
-        format: meta.format,
-        marketplace: meta.marketplace,
-        type: explicitType,
-      });
-    }
+  if (!meta) {
+    return resolveSpicetifyConfig(cwd, { type: explicitType ?? "extension" });
+  }
+  if (!explicitType || explicitType === meta.type) {
     return meta;
   }
-
-  return resolveSpicetifyConfig(cwd, { type: explicitType ?? "extension" });
+  return resolveSpicetifyConfig(cwd, {
+    name: explicitType === "custom-app" ? meta.name : getEnName(meta.name),
+    outDir: meta.outDir,
+    format: meta.format,
+    marketplace: meta.marketplace,
+    type: explicitType,
+  });
 }
 
 type ManifestCliOptions = v.InferOutput<typeof ManifestCliOptionsSchema>;
@@ -104,20 +103,38 @@ function mergeCliMarketplaceConfig(
   };
 }
 
+function reportManifestDiagnostics(
+  warnings: string[],
+  errors: string[],
+  failed: boolean,
+  failureHeader: string,
+): boolean {
+  for (const warning of warnings) {
+    console.error(`${WARN} ${pc.yellow(warning)}`);
+  }
+
+  if (!failed) return false;
+
+  console.error(pc.red(`${CROSS} ${failureHeader}`));
+  for (const error of errors) {
+    console.error(pc.red(`  - ${error}`));
+  }
+  process.exitCode = 1;
+  return true;
+}
+
 function runManifestCheck(cwd: string, repoRoot: string, file?: string): void {
   const targetPath = file ? resolve(cwd, file) : resolve(repoRoot, "manifest.json");
   const result = validateMarketplaceManifestFile(targetPath, repoRoot);
 
-  for (const warning of result.warnings) {
-    console.error(`${WARN} ${pc.yellow(warning)}`);
-  }
-
-  if (!result.valid) {
-    console.error(pc.red(`${CROSS} Marketplace manifest validation failed:`));
-    for (const error of result.errors) {
-      console.error(pc.red(`  - ${error}`));
-    }
-    process.exitCode = 1;
+  if (
+    reportManifestDiagnostics(
+      result.warnings,
+      result.errors,
+      !result.valid,
+      "Marketplace manifest validation failed:",
+    )
+  ) {
     return;
   }
 
@@ -133,7 +150,7 @@ function runManifestCheck(cwd: string, repoRoot: string, file?: string): void {
 
 const typeOption = new Option(
   "-t, --type <name>",
-  "Project type when vite.config is absent",
+  "Project type (overrides vite.config when set)",
 ).choices(templateTypes);
 
 export const manifestCommand = new Command("manifest")
@@ -166,16 +183,16 @@ Examples:
 Docs: ${DOCS_LINK}guides/publishing-to-marketplace/#cli-sc-manifest`,
   )
   .action(async (rawOpts) => {
-    const opts = safeParse(ManifestCliOptionsSchema, rawOpts);
-    const cwd = process.cwd();
-    const repoRoot = resolveRepoRoot(cwd);
-
-    if (opts.check) {
-      runManifestCheck(cwd, repoRoot, opts.file);
-      return;
-    }
-
     try {
+      const opts = safeParse(ManifestCliOptionsSchema, rawOpts);
+      const cwd = process.cwd();
+      const repoRoot = resolveRepoRoot(cwd);
+
+      if (opts.check) {
+        runManifestCheck(cwd, repoRoot, opts.file);
+        return;
+      }
+
       const baseConfig = await resolveProjectConfig(cwd, opts.type);
       const mergedConfig = mergeCliMarketplaceConfig(baseConfig, opts);
       const result = generateMarketplaceManifest({
@@ -184,16 +201,14 @@ Docs: ${DOCS_LINK}guides/publishing-to-marketplace/#cli-sc-manifest`,
         write: !opts.dryRun,
       });
 
-      for (const warning of result.warnings) {
-        console.error(`${WARN} ${pc.yellow(warning)}`);
-      }
-
-      if (result.errors.length > 0 || !result.content) {
-        console.error(pc.red(`${CROSS} Failed to generate Marketplace manifest:`));
-        for (const error of result.errors) {
-          console.error(pc.red(`  - ${error}`));
-        }
-        process.exitCode = 1;
+      if (
+        reportManifestDiagnostics(
+          result.warnings,
+          result.errors,
+          result.errors.length > 0 || !result.content,
+          "Failed to generate Marketplace manifest:",
+        )
+      ) {
         return;
       }
 

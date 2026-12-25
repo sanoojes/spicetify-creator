@@ -15,6 +15,7 @@ import {
   resolveSpicetifyIdentifier,
   setupSpicetifyApply,
 } from "@/utils/spicetify/apply";
+import { getMissingColorSchemeWarning } from "@/vite/plugins/colorIniScheme";
 
 type SpicetifyOutputOptions = {
   getConfig: () => ResolvedSpicetifyConfig;
@@ -103,10 +104,15 @@ export function spicetifyOutputPlugin({
       }
 
       if (hasConfigured) return;
-      hasConfigured = true;
 
-      if (env.skipSpicetify || (!copy && !apply)) {
-        if (env.skipSpicetify) logger.info(pc.yellow("Skipping Spicetify operations..."));
+      if (env.skipSpicetify) {
+        logger.info(pc.yellow("Skipping Spicetify operations..."));
+        hasConfigured = true;
+        return;
+      }
+
+      if (!copy && !apply) {
+        hasConfigured = true;
         return;
       }
 
@@ -121,9 +127,11 @@ export function spicetifyOutputPlugin({
             },
           });
         }
+        hasConfigured = true;
       } catch (err) {
         if ((err as NodeJS.ErrnoException)?.code === "ENOENT") {
           spicetifyMissing = true;
+          hasConfigured = true;
           logger.warn("Spicetify CLI not found, skipping copy/apply.");
           return;
         }
@@ -134,7 +142,13 @@ export function spicetifyOutputPlugin({
     generateBundle() {
       const config = getConfig();
       if (config.type === "theme" && config.schemes) {
-        const rawSchemes = readFileSync(config.schemes, "utf-8");
+        let rawSchemes: string;
+        try {
+          rawSchemes = readFileSync(config.schemes, "utf-8");
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err);
+          this.error(`Failed to read color.ini at "${config.schemes}": ${message}`);
+        }
         const parsed = parseColorIni(rawSchemes, config.schemes);
         for (const warn of parsed.warnings) {
           logger.warn(formatColorIniDiagnostic(warn));
@@ -144,14 +158,13 @@ export function spicetifyOutputPlugin({
             `Invalid color.ini:\n${parsed.errors.map((e) => `  - ${formatColorIniDiagnostic(e)}`).join("\n")}`,
           );
         }
-        if (
-          config.colorScheme &&
-          Object.keys(parsed.schemes).length > 0 &&
-          !parsed.schemes[config.colorScheme]
-        ) {
-          logger.warn(
-            `Configured colorScheme "${config.colorScheme}" not found in ${config.schemes} (available: ${Object.keys(parsed.schemes).join(", ")}).`,
-          );
+        const missingSchemeWarning = getMissingColorSchemeWarning(
+          config.colorScheme,
+          parsed,
+          config.schemes,
+        );
+        if (missingSchemeWarning) {
+          logger.warn(missingSchemeWarning);
         }
 
         this.emitFile({
@@ -178,8 +191,9 @@ export function spicetifyOutputPlugin({
         return;
       }
 
-      const shouldApply = apply && (!this.meta.watchMode || !hasAppliedOnce);
-      if (shouldApply && applySpicetifyChanges(logger)) {
+      if (!apply) return;
+      if (this.meta.watchMode && hasAppliedOnce) return;
+      if (applySpicetifyChanges(logger)) {
         hasAppliedOnce = true;
       }
     },

@@ -18,6 +18,7 @@ import {
   resolveDestinationDir,
   resolveSpicetifyIdentifier,
 } from "@/utils/spicetify/apply";
+import { formatSpicetifyError } from "@/utils/spicetify/backupState";
 import {
   applyPreviewSpicetifyConfig,
   cleanupStaleHmrForProject,
@@ -94,56 +95,44 @@ async function clearPreview(
   mode: string,
   logger: ReturnType<typeof createLogger>,
 ): Promise<void> {
+  const log = (message: string) => {
+    if (!env.quiet) console.log(message);
+  };
+
+  let entries: ReturnType<typeof findActivePreviewEntries>;
+  let clearedMessage: string;
+
   if (options.all) {
-    const active = findActivePreviewEntries();
-    if (active.length === 0) {
-      if (!env.quiet) {
-        console.log(pc.blue("No active previews found to remove."));
-      }
+    entries = findActivePreviewEntries();
+    if (entries.length === 0) {
+      log(pc.blue("No active previews found to remove."));
       return;
     }
-
-    for (const entry of active) {
-      restorePreviewByKindAndId(entry.kind, entry.id);
-    }
-
-    if (!applySpicetifyChanges(logger)) {
-      throw new Error("spicetify apply failed.");
-    }
-
-    if (!env.quiet) {
-      const names = active.map((e) => e.id).join(", ");
-      console.log(pc.green(`${CHECK} Cleared preview(s) (${names}) and restored Spicetify.`));
-    }
-    return;
-  }
-
-  const { spicetifyConfig } = await resolvePreviewProject(root, {
-    configFile: options.config,
-    mode,
-  });
-
-  const target = findProjectPreviewTarget(spicetifyConfig);
-  if (!target) {
-    if (!env.quiet) {
+    const names = entries.map((e) => e.id).join(", ");
+    clearedMessage = `${CHECK} Cleared preview(s) (${names}) and restored Spicetify.`;
+  } else {
+    const { spicetifyConfig } = await resolvePreviewProject(root, {
+      configFile: options.config,
+      mode,
+    });
+    const target = findProjectPreviewTarget(spicetifyConfig);
+    if (!target) {
       const { identifier } = resolveSpicetifyIdentifier(spicetifyConfig);
-      console.log(pc.blue(`No active preview found for ${spicetifyConfig.type} "${identifier}".`));
+      log(pc.blue(`No active preview found for ${spicetifyConfig.type} "${identifier}".`));
+      return;
     }
-    return;
+    entries = [target];
+    clearedMessage = `${CHECK} Cleared preview (${spicetifyConfig.type}: ${pc.bold(target.id)}) and restored previous Spicetify settings.`;
   }
 
-  restorePreviewByKindAndId(target.kind, target.id);
+  for (const entry of entries) {
+    restorePreviewByKindAndId(entry.kind, entry.id);
+  }
   if (!applySpicetifyChanges(logger)) {
     throw new Error("spicetify apply failed.");
   }
 
-  if (!env.quiet) {
-    console.log(
-      pc.green(
-        `${CHECK} Cleared preview (${spicetifyConfig.type}: ${pc.bold(target.id)}) and restored previous Spicetify settings.`,
-      ),
-    );
-  }
+  log(pc.green(clearedMessage));
 }
 
 export async function previewProject(options: PreviewOptions = {}): Promise<void> {
@@ -175,14 +164,23 @@ export async function previewProject(options: PreviewOptions = {}): Promise<void
   const { slug } = resolveSpicetifyIdentifier(spicetifyConfig);
   const { identifier, entries } = collectBuiltSpicetifyArtifacts(spicetifyConfig, outDirAbs);
 
+  const hadExistingBackup = Boolean(findProjectPreviewTarget(spicetifyConfig));
   await cleanupStaleHmrForProject(spicetifyConfig.type, slug);
 
   const spiceConfig = await getSpicetifyConfig();
   savePreviewBackup(spiceConfig, spicetifyConfig, identifier);
 
   const destDir = resolveDestinationDir(spicetifyConfig.type, identifier);
-  if (!(await copyEntriesToSpicetifyDir(entries, destDir, logger))) {
-    throw new Error(`Failed to copy built files to "${destDir}".`);
+  try {
+    if (!(await copyEntriesToSpicetifyDir(entries, destDir, logger))) {
+      throw new Error(`Failed to copy built files to "${destDir}".`);
+    }
+  } catch (error) {
+    if (!hadExistingBackup) {
+      const created = findProjectPreviewTarget(spicetifyConfig);
+      if (created) restorePreviewByKindAndId(created.kind, created.id);
+    }
+    throw error;
   }
 
   if (!env.quiet) {
@@ -198,25 +196,23 @@ export async function previewProject(options: PreviewOptions = {}): Promise<void
     throw new Error("spicetify apply failed.");
   }
 
-  if (!env.quiet) {
-    const activeScheme =
-      options.colorScheme ??
-      (spicetifyConfig.type === "theme" ? spicetifyConfig.colorScheme : undefined);
-    const schemeSuffix =
-      spicetifyConfig.type === "theme" && activeScheme
-        ? `, color_scheme: ${pc.bold(activeScheme)}`
-        : "";
-    console.log(
-      pc.green(
-        `${CHECK} Preview applied (${spicetifyConfig.type}: ${pc.bold(identifier)}${schemeSuffix}).`,
-      ),
-    );
-    console.log(
-      pc.dim(
-        "Run `sc preview --clear` to remove the preview and restore previous Spicetify settings.",
-      ),
-    );
-  }
+  if (env.quiet) return;
+
+  const activeScheme =
+    spicetifyConfig.type === "theme"
+      ? (options.colorScheme ?? spicetifyConfig.colorScheme)
+      : undefined;
+  const schemeSuffix = activeScheme ? `, color_scheme: ${pc.bold(activeScheme)}` : "";
+  console.log(
+    pc.green(
+      `${CHECK} Preview applied (${spicetifyConfig.type}: ${pc.bold(identifier)}${schemeSuffix}).`,
+    ),
+  );
+  console.log(
+    pc.dim(
+      "Run `sc preview --clear` to remove the preview and restore previous Spicetify settings.",
+    ),
+  );
 }
 
 export const previewCommand = new Command("preview")
@@ -244,18 +240,14 @@ Examples:
 Docs: ${DOCS_LINK}guides/building-and-spicetify/#preview`,
   )
   .action(async (rootArg, rawOpts) => {
-    const opts = safeParse(PreviewCliOptionsSchema, rawOpts);
     try {
+      const opts = safeParse(PreviewCliOptionsSchema, rawOpts);
       await previewProject({
         ...opts,
         root: rootArg,
       });
     } catch (error) {
-      console.error(
-        pc.red(
-          `${CROSS} Preview failed: ${error instanceof Error ? error.message : String(error)}`,
-        ),
-      );
+      console.error(pc.red(`${CROSS} Preview failed: ${formatSpicetifyError(error)}`));
       process.exitCode = 1;
     }
   });

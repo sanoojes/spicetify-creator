@@ -59,6 +59,8 @@ export type MarketplaceValidationResult = {
 const PLACEHOLDER_DESCRIPTION_RE =
   /^A Spicetify (?:extension|theme|custom-app) created with @spicemod\/creator$/;
 
+const RESOURCE_FIELDS = ["preview", "readme", "main", "usercss", "schemes"] as const;
+
 export function resolveRepoRoot(startDir: string, overrideRoot?: string): string {
   const base = resolve(startDir);
   if (overrideRoot) return resolve(base, overrideRoot);
@@ -162,7 +164,7 @@ function resolveLocalOrUrlPath(
 
 function toRepoRelativePath(absPath: string, repoRoot: string, field: string): string {
   const rel = normalizePosix(relative(repoRoot, absPath));
-  if (!rel || rel === "." || rel.startsWith("..") || isAbsolute(rel)) {
+  if (!rel || rel === "." || rel === ".." || rel.startsWith("../") || isAbsolute(rel)) {
     throw new Error(
       `Marketplace "${field}" path "${absPath}" must be inside repository root "${repoRoot}".`,
     );
@@ -208,16 +210,11 @@ function resolveFieldResource(params: {
       ? { absPath: detectedAbs, isUrl: false }
       : undefined;
 
-  if (!resolved) {
-    errors.push(`Missing required Marketplace field "${field}".`);
-    return undefined;
-  }
-
-  if (resolved.isUrl) {
+  if (resolved?.isUrl) {
     return resolved.value;
   }
 
-  const absPath = resolved.absPath;
+  const absPath = resolved?.absPath;
   if (!absPath) {
     errors.push(`Missing required Marketplace field "${field}".`);
     return undefined;
@@ -428,21 +425,30 @@ function resolveCommonMarketplaceFields(ctx: MarketplaceResolveContext): Record<
   const preview = detectResource("preview", opts?.preview, PREVIEW_GLOBS);
   const readme = detectResource("readme", opts?.readme, README_GLOBS);
   const branch = resolveMarketplaceBranch(opts?.branch, repoRoot);
-  const authors =
-    opts?.authors ??
-    parsePackageAuthors(pkg) ??
-    (rootPkg ? parsePackageAuthors(rootPkg) : undefined);
+  let authors = opts?.authors;
+  if (!authors) {
+    for (const candidate of [pkg, rootPkg]) {
+      if (!candidate) continue;
+      const parsed = parsePackageAuthors(candidate);
+      if (parsed) {
+        authors = parsed;
+        break;
+      }
+    }
+  }
   const tags = resolveMarketplaceTags(opts?.tags, pkg, rootPkg);
 
-  return {
+  const fields: Record<string, unknown> = {
     name,
     description,
     preview,
     readme,
-    ...(branch ? { branch } : {}),
-    ...(authors && authors.length > 0 ? { authors } : {}),
-    ...(tags ? { tags } : {}),
   };
+  if (branch) fields.branch = branch;
+  if (authors && authors.length > 0) fields.authors = authors;
+  if (tags) fields.tags = tags;
+
+  return fields;
 }
 
 function resolveThemeIncludeUrls(
@@ -561,8 +567,17 @@ export function resolveMarketplaceEntry(input: ResolveMarketplaceInput): Resolve
   };
 }
 
+function getEntryType(entry: MarketplaceManifestEntry): "theme" | "extension" | "custom-app" {
+  if ("usercss" in entry || "schemes" in entry || "include" in entry) return "theme";
+  if ("main" in entry) return "extension";
+  return "custom-app";
+}
+
 function upsertEntry(entries: MarketplaceManifestEntry[], next: MarketplaceManifestEntry) {
-  const index = entries.findIndex((item) => item.name === next.name);
+  const nextType = getEntryType(next);
+  const index = entries.findIndex(
+    (item) => item.name === next.name && getEntryType(item) === nextType,
+  );
   if (index >= 0) {
     entries[index] = next;
   } else {
@@ -581,7 +596,15 @@ export function composeManifestDocument(
 
   if (mode === "merge" && existsSync(outFileAbs)) {
     const raw = readFileSync(outFileAbs, "utf8");
-    const parsed = JSON.parse(raw) as unknown;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw) as unknown;
+    } catch (err) {
+      throw new Error(
+        `Invalid JSON in existing manifest at "${outFileAbs}": ${err instanceof Error ? err.message : String(err)}`,
+        { cause: err },
+      );
+    }
     const existingList = Array.isArray(parsed) ? parsed : [parsed];
     for (const item of existingList) {
       const checked = parseMarketplaceEntry(item);
@@ -648,27 +671,22 @@ export function validateMarketplaceManifestFile(
     };
   }
 
+  const isArray = Array.isArray(parsed);
   rawEntries.forEach((rawEntry, index) => {
-    const prefix = Array.isArray(parsed) ? `[${index}]` : "";
+    const prefix = isArray ? `[${index}]` : "";
+    const fieldPrefix = isArray ? `${prefix}.` : "";
     const result = parseMarketplaceEntry(rawEntry);
     if (!result.success) {
       errors.push(...formatValiIssues(result.issues, prefix));
       return;
     }
 
-    const entry: MarketplaceManifestEntry = result.output;
-    const resourceFields: Array<[string, string | undefined]> = [
-      ["preview", entry.preview],
-      ["readme", entry.readme],
-      ["main", "main" in entry ? entry.main : undefined],
-      ["usercss", "usercss" in entry ? entry.usercss : undefined],
-      ["schemes", "schemes" in entry ? entry.schemes : undefined],
-    ];
-
-    for (const [field, value] of resourceFields) {
-      if (!value || isHttpUrl(value)) continue;
+    const record = result.output as Record<string, unknown>;
+    for (const field of RESOURCE_FIELDS) {
+      const value = record[field];
+      if (typeof value !== "string" || isHttpUrl(value)) continue;
       const absTarget = resolve(repoRoot, value);
-      const label = prefix ? `${prefix}.${field}` : field;
+      const label = `${fieldPrefix}${field}`;
       if (!existsSync(absTarget)) {
         errors.push(`${label}: referenced file "${value}" does not exist at ${absTarget}`);
       } else if (isGitIgnored(absTarget, repoRoot)) {

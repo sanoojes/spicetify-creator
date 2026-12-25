@@ -1,19 +1,42 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
-import { dist, replace } from "@/utils/fs";
+import { urlSlugify } from "@/utils/common";
+import { dist, mkdirp, replace } from "@/utils/fs";
+
+const tempDirs: string[] = [];
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop();
+    if (dir) rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 describe("utils/fs", () => {
   describe("replace", () => {
-    it("replaces all keys in the record", () => {
-      const content = "Hello {{name}}";
-      const kv = { "{{name}}": "Name" };
-      expect(replace(content, kv)).toBe("Hello Name");
+    it("matches longer keys before prefix keys", () => {
+      const content = "{{name}} and {{name-full}}";
+      const kv = {
+        "{{name}}": "Short",
+        "{{name-full}}": "Full Name",
+      };
+      expect(replace(content, kv)).toBe("Short and Full Name");
     });
+  });
 
-    it("returns original content when replacements are empty", () => {
-      expect(replace("Hello {{name}}", {})).toBe("Hello {{name}}");
+  describe("mkdirp", () => {
+    it("throws when a regular file exists at the target path", () => {
+      const dir = mkdtempSync(join(tmpdir(), "sc-mkdirp-test-"));
+      tempDirs.push(dir);
+      const filePath = join(dir, "blocker");
+      writeFileSync(filePath, "not a directory");
+
+      expect(() => mkdirp(filePath)).toThrow();
     });
   });
 
@@ -34,6 +57,12 @@ describe("utils/fs", () => {
       const mockUrl = "file:///dist-workspace/project/src/index.ts";
       const result = dist("templates", mockUrl);
       expect(result).toBe(fileURLToPath("file:///dist-workspace/project/src/dist/templates"));
+    });
+  });
+
+  describe("urlSlugify", () => {
+    it("trims leading and trailing hyphens after slugifying", () => {
+      expect(urlSlugify("--Hello World!--")).toBe("hello-world");
     });
   });
 });

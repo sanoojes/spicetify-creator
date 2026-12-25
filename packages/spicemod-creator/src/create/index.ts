@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, readdirSync } from "node:fs";
+import { lstatSync, readdirSync } from "node:fs";
 import { basename, join, relative, resolve } from "node:path";
 import { chdir } from "node:process";
 
@@ -56,10 +56,15 @@ export async function createProject(cwd: Path, options: CreateOptions) {
         force: async ({ results: { directory } }) => {
           if (skipPrompts || !options.dirCheck || !directory) return;
 
-          if (!existsSync(directory)) return;
-
           const root = resolve(directory);
+          const rootStats = lstatSync(root, { throwIfNoEntry: false });
+          if (!rootStats) return;
+
           const name = basename(root);
+          if (!rootStats.isDirectory()) {
+            p.cancel(`Target path ${pc.green(name)} already exists and is not a directory.`);
+            process.exit(1);
+          }
 
           const conflicts = readdirSync(root).filter(
             (file) => !VALID_PROJECT_FILES.has(file) && !file.endsWith(".iml"),
@@ -71,12 +76,9 @@ export async function createProject(cwd: Path, options: CreateOptions) {
 
           const conflictList = conflicts
             .map((file) => {
-              try {
-                const stats = lstatSync(join(root, file));
-                return stats.isDirectory() ? ` ${pc.blue(file)}/` : ` ${file}`;
-              } catch {
-                return `${file}`;
-              }
+              const stats = lstatSync(join(root, file), { throwIfNoEntry: false });
+              if (!stats) return file;
+              return stats.isDirectory() ? ` ${pc.blue(file)}/` : ` ${file}`;
             })
             .join("\n");
 
@@ -104,7 +106,14 @@ export async function createProject(cwd: Path, options: CreateOptions) {
         },
 
         framework: async ({ results }) => {
-          if (results.template === "custom-app") return "react";
+          if (results.template === "custom-app") {
+            if (options.framework && options.framework !== "react") {
+              p.log.warn(
+                `Custom apps only support "react"; overriding --framework ${options.framework} with "react".`,
+              );
+            }
+            return "react";
+          }
           if (options.framework) return options.framework;
           if (skipPrompts) return "react";
 
@@ -209,7 +218,12 @@ export async function createProject(cwd: Path, options: CreateOptions) {
   };
 
   const initialCwd = process.cwd();
-  const installed = await create(projectPath, opts);
+  let installed: boolean;
+  try {
+    installed = await create(projectPath, opts);
+  } catch {
+    process.exit(1);
+  }
 
   p.log.success("Project created");
   printGettingStarted(initialCwd, projectPath, opts.packageManager, installed);
@@ -246,14 +260,17 @@ function printGettingStarted(
 
 async function create(cwd: string, options: Options): Promise<boolean> {
   const prevCwd = process.cwd();
+  const s = p.spinner();
+  let spinnerActive = false;
   try {
-    const s = p.spinner();
     s.start(`Scaffolding ${options.template} files...`);
+    spinnerActive = true;
     mkdirp(cwd);
     setupTemplateFiles(options, cwd);
     const pkgJSON = createPackageJSON(options);
     writePackageJSON(pkgJSON, cwd);
     s.stop("Scaffolded project files");
+    spinnerActive = false;
 
     const typeErrors = await updateTypes(false, cwd);
     if (typeErrors.length > 0) {
@@ -264,24 +281,27 @@ async function create(cwd: string, options: Options): Promise<boolean> {
     chdir(cwd);
     const installed = await promptPackageInstallation(options, pkgJSON);
 
-    if (!options.disableGit) {
-      const res = tryGitInit(cwd);
-      if (res) {
-        p.log.success("Initialized a git repository");
-      } else {
-        p.log.error("Failed to initialize git repository");
-      }
-    } else {
+    if (options.disableGit) {
       p.log.info("Skipping git initialization");
+      return installed;
+    }
+
+    const res = tryGitInit(cwd);
+    if (res) {
+      p.log.success("Initialized a git repository");
+    } else {
+      p.log.error("Failed to initialize git repository");
     }
 
     return installed;
   } catch (e) {
+    if (spinnerActive) {
+      s.stop("Failed to scaffold project files");
+    }
     const message = e instanceof Error ? e.message : String(e);
     p.log.error(`Failed to scaffold ${options.template}: ${message}\n`);
     p.cancel("Exiting...");
-    chdir(prevCwd);
-    process.exit(1);
+    throw e;
   } finally {
     chdir(prevCwd);
   }
@@ -302,28 +322,32 @@ async function promptPackageInstallation(options: Options, pkg: PackageJSON): Pr
     process.exit(0);
   }
 
+  if (!shouldInstall) {
+    p.log.info(`Skipping install. You can run '${options.packageManager} install' later.`);
+    return false;
+  }
+
   try {
-    if (shouldInstall) {
-      p.log.info(`Installing dependencies with ${options.packageManager}...`);
+    p.log.info(`Installing dependencies with ${options.packageManager}...`);
 
-      const isOnline = await getOnline();
-      await installPackages(options.packageManager, isOnline);
+    const isOnline = await getOnline();
+    await installPackages(options.packageManager, isOnline);
 
-      const formatDeps = (deps: Record<string, string>) => {
-        return Object.entries(deps)
-          .map(([name, version]) => `${pc.bold(name)}@${pc.blue(version)}`)
-          .join("\n");
-      };
+    const formatDeps = (deps: Record<string, string>) => {
+      return Object.entries(deps)
+        .map(([name, version]) => `${pc.bold(name)}@${pc.blue(version)}`)
+        .join("\n");
+    };
 
-      if (pkg.dependencies) p.note(formatDeps(pkg.dependencies), "Dependencies");
-      if (pkg.devDependencies) p.note(formatDeps(pkg.devDependencies), "Dev Dependencies");
-
-      p.log.info("Dependencies installed successfully.");
-      return true;
-    } else {
-      p.log.info(`Skipping install. You can run '${options.packageManager} install' later.`);
-      return false;
+    if (pkg.dependencies && Object.keys(pkg.dependencies).length > 0) {
+      p.note(formatDeps(pkg.dependencies), "Dependencies");
     }
+    if (pkg.devDependencies && Object.keys(pkg.devDependencies).length > 0) {
+      p.note(formatDeps(pkg.devDependencies), "Dev Dependencies");
+    }
+
+    p.log.info("Dependencies installed successfully.");
+    return true;
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     p.log.error(`Failed to install dependencies: ${message}`);

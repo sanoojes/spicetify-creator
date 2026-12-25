@@ -1,5 +1,5 @@
 export function replace(contents: string, kv: Record<string, string>): string {
-  const keys = Object.keys(kv);
+  const keys = Object.keys(kv).sort((a, b) => b.length - a.length);
   if (keys.length === 0) return contents;
 
   const pattern = new RegExp(

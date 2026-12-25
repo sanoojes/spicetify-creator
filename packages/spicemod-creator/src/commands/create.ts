@@ -72,8 +72,6 @@ Examples:
 Docs: ${DOCS_LINK}getting-started/`,
   )
   .action(async (path, opts) => {
-    const { createProject } = await import("@/create");
-
     try {
       const cwd = safeParse(PathSchema, path);
       const options = safeParse(OptionsSchema, opts);
@@ -87,6 +85,8 @@ Docs: ${DOCS_LINK}getting-started/`,
         process.exitCode = 1;
         return;
       }
+
+      const { createProject } = await import("@/create");
 
       await runCommand(
         async () => {
@@ -102,6 +102,6 @@ Docs: ${DOCS_LINK}getting-started/`,
       logger.error(
         `\nAn unexpected error occurred: ${error instanceof Error ? error.message : String(error)}`,
       );
-      process.exit(1);
+      process.exitCode = 1;
     }
   });

@@ -1,5 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
@@ -12,28 +11,16 @@ import {
   resolveMarketplaceEntry,
   validateMarketplaceManifestFile,
 } from "@/marketplace";
+import { createTempDirManager } from "@/utils/tests/helpers/tempDir";
 
-const tempDirs: string[] = [];
+const tempDirManager = createTempDirManager("sc-marketplace-test-");
 
 function createTempRepo(files: Record<string, string>): string {
-  const dir = mkdtempSync(join(tmpdir(), "sc-marketplace-test-"));
-  tempDirs.push(dir);
-  mkdirSync(join(dir, ".git"), { recursive: true });
-  for (const [relPath, content] of Object.entries(files)) {
-    const parts = relPath.split("/");
-    const fileName = parts.pop()!;
-    const subDir = join(dir, ...parts);
-    mkdirSync(subDir, { recursive: true });
-    writeFileSync(join(subDir, fileName), content, "utf8");
-  }
-  return dir;
+  return tempDirManager.createTempProject(files, true);
 }
 
 afterEach(() => {
-  while (tempDirs.length > 0) {
-    const dir = tempDirs.pop();
-    if (dir) rmSync(dir, { recursive: true, force: true });
-  }
+  tempDirManager.cleanup();
 });
 
 describe("marketplace/manifest", () => {

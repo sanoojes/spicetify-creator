@@ -9,6 +9,7 @@ import {
   type ResolvedConfig,
   type Rolldown,
   type UserConfig,
+  type ViteDevServer,
 } from "vite";
 import pluginExternal, { type Options as ExternalPluginOptions } from "vite-plugin-external";
 
@@ -111,9 +112,6 @@ function flattenPlugins(plugins: PluginOption[] | undefined): Plugin[] {
   return result;
 }
 
-/**
- * Emits a line-accurate V3 source map when prepending one import statement line.
- */
 function createPrependedLineSourceMap(code: string, id: string) {
   const lineCount = code.split("\n").length;
   const mappings = [
@@ -207,13 +205,7 @@ function mergeRolldownOutput(
   rolldownOutput: Record<string, unknown> | undefined,
   userOutput: NonNullable<NonNullable<UserConfig["build"]>["rolldownOptions"]>["output"],
 ) {
-  if (!rolldownOutput) return undefined;
-  if (Array.isArray(userOutput)) {
-    for (const entry of userOutput) {
-      Object.assign(entry, rolldownOutput);
-    }
-    return undefined;
-  }
+  if (!rolldownOutput || Array.isArray(userOutput)) return undefined;
   return { output: rolldownOutput };
 }
 
@@ -281,21 +273,21 @@ async function buildCustomAppExtension(
     },
   });
 
-  const output = Array.isArray(result) ? result[0] : (result as Rolldown.RolldownOutput);
-  const entryChunk = output?.output.find(
+  const items: Array<Rolldown.OutputChunk | Rolldown.OutputAsset> =
+    (Array.isArray(result) ? result[0] : (result as Rolldown.RolldownOutput))?.output ?? [];
+  const entryChunk = items.find(
     (item): item is Rolldown.OutputChunk => item.type === "chunk" && item.isEntry,
   );
   if (!entryChunk) {
     throw new Error(`Failed to bundle custom-app extension.${ext}`);
   }
 
-  const watchFiles =
-    output?.output
-      .filter((item): item is Rolldown.OutputChunk => item.type === "chunk")
-      .flatMap((chunk) => chunk.moduleIds)
-      .filter((id) => !id.startsWith("\0") && !id.includes("/node_modules/")) ?? [];
+  const watchFiles = items
+    .filter((item): item is Rolldown.OutputChunk => item.type === "chunk")
+    .flatMap((chunk) => chunk.moduleIds)
+    .filter((id) => !id.startsWith("\0") && !id.includes("/node_modules/"));
 
-  const css = output?.output
+  const css = items
     .filter(
       (item): item is Rolldown.OutputAsset =>
         item.type === "asset" && item.fileName.endsWith(".css"),
@@ -318,14 +310,17 @@ export function spicetify(options: SpicetifyPluginOptions = {}): PluginOption[] 
   let userPlugins: Plugin[] = [];
   let userAssetsInclude: UserConfig["assetsInclude"];
   let userCss: UserConfig["css"];
+  let pendingArrayRolldownOutput: Record<string, unknown> | undefined;
 
   type ServerHmrState = {
     root: string;
     closed: boolean;
+    restarting: boolean;
     session: HmrSession | undefined;
+    reconcilePromise: Promise<void> | undefined;
     sigintHandler: (() => void) | undefined;
   };
-  const serverQueue: ServerHmrState[] = [];
+  const serverStates = new Map<ViteDevServer, ServerHmrState>();
 
   const externalsSetup = createExternalsPlugin(resolveExternals(options.externals));
   const ownPluginSet = new Set<Plugin>();
@@ -342,6 +337,23 @@ export function spicetify(options: SpicetifyPluginOptions = {}): PluginOption[] 
       process.off("SIGINT", state.sigintHandler);
       state.sigintHandler = undefined;
     }
+  };
+
+  const finalizeServerState = (state: ServerHmrState, reason: "restart" | "close") => {
+    state.closed = true;
+    detachSigint(state);
+    const session = state.session;
+    state.session = undefined;
+
+    if (reason === "restart") {
+      if (session) {
+        deferHmrRestart(state.root, session);
+      }
+      return;
+    }
+
+    session?.cleanup();
+    flushPendingHmrRestart(state.root);
   };
 
   const corePlugin: Plugin = {
@@ -369,14 +381,34 @@ export function spicetify(options: SpicetifyPluginOptions = {}): PluginOption[] 
       isServe = env.command === "serve";
       const sharedConfig: UserConfig = { oxc: getOxcJsxConfig(cfg.react) };
 
-      return isServe
-        ? createServeConfig(userConfig, cfg, sharedConfig)
-        : createBuildConfig(userConfig, cfg, sharedConfig);
+      if (isServe) {
+        pendingArrayRolldownOutput = undefined;
+        return createServeConfig(userConfig, cfg, sharedConfig);
+      }
+
+      const globalName = varSlugify(getEnName(cfg.name));
+      const userOutput = userConfig.build?.rolldownOptions?.output;
+      pendingArrayRolldownOutput = Array.isArray(userOutput)
+        ? createRolldownOutputOptions(cfg, globalName)
+        : undefined;
+      return createBuildConfig(userConfig, cfg, sharedConfig);
     },
 
     configResolved(resolved) {
       isServe = resolved.command === "serve";
       viteResolvedConfig = resolved;
+      if (
+        !isServe &&
+        pendingArrayRolldownOutput &&
+        Array.isArray(resolved.build.rolldownOptions?.output)
+      ) {
+        const merged = resolved.build.rolldownOptions.output.map((entry) => ({
+          ...entry,
+          ...pendingArrayRolldownOutput,
+        }));
+        resolved.build.rolldownOptions.output = merged;
+        pendingArrayRolldownOutput = undefined;
+      }
     },
 
     transform: {
@@ -387,7 +419,9 @@ export function spicetify(options: SpicetifyPluginOptions = {}): PluginOption[] 
         if (this.environment.name !== "client") return null;
 
         const cfg = getConfig();
-        const cleanId = normalizePath(id.split("?")[0] ?? id);
+        const [rawCleanId, query = ""] = id.split("?");
+        if (/(?:^|&)(?:raw|url|inline|worker|sharedworker)(?:=|$)/.test(query)) return null;
+        const cleanId = normalizePath(rawCleanId ?? id);
 
         if (cfg.type === "theme" && cleanId === normalizePath(cfg.entry.js)) {
           const cssImport = `import ${JSON.stringify(normalizePath(cfg.entry.css))};`;
@@ -459,10 +493,37 @@ export function spicetify(options: SpicetifyPluginOptions = {}): PluginOption[] 
       const state: ServerHmrState = {
         root: server.config.root,
         closed: false,
+        restarting: false,
         session: undefined,
+        reconcilePromise: undefined,
         sigintHandler: undefined,
       };
-      serverQueue.push(state);
+      serverStates.set(server, state);
+
+      if (typeof server.restart === "function") {
+        const originalRestart = server.restart.bind(server);
+        server.restart = async (...args) => {
+          state.restarting = true;
+          try {
+            return await originalRestart(...args);
+          } finally {
+            state.restarting = false;
+          }
+        };
+      }
+
+      if (typeof server.close === "function") {
+        const originalClose = server.close.bind(server);
+        server.close = async (...args) => {
+          try {
+            return await originalClose(...args);
+          } finally {
+            if (!state.restarting && serverStates.delete(server)) {
+              finalizeServerState(state, "close");
+            }
+          }
+        };
+      }
 
       const onListening = async () => {
         if (state.closed) return;
@@ -472,9 +533,14 @@ export function spicetify(options: SpicetifyPluginOptions = {}): PluginOption[] 
         state.sigintHandler = () => {
           if (isClosing) return;
           isClosing = true;
-          void server.close().finally(() => {
-            process.exit(130);
-          });
+          state.closed = true;
+          const pendingReconcile =
+            state.reconcilePromise?.catch(() => undefined) ?? Promise.resolve();
+          void pendingReconcile
+            .then(() => server.close())
+            .finally(() => {
+              process.exit(130);
+            });
         };
         process.once("SIGINT", state.sigintHandler);
 
@@ -491,12 +557,23 @@ export function spicetify(options: SpicetifyPluginOptions = {}): PluginOption[] 
           server.config.server.origin = rootLink;
         }
 
-        const session = await reconcileHmrInjection(rootLink, cfg, actualPort, state.root);
-        if (state.closed) {
-          session.cleanup();
-          return;
+        const reconcileTask = reconcileHmrInjection(rootLink, cfg, actualPort, state.root).then(
+          (session) => {
+            if (state.closed) {
+              session.cleanup();
+              return;
+            }
+            state.session = session;
+          },
+        );
+        state.reconcilePromise = reconcileTask;
+        try {
+          await reconcileTask;
+        } finally {
+          if (state.reconcilePromise === reconcileTask) {
+            state.reconcilePromise = undefined;
+          }
         }
-        state.session = session;
       };
 
       server.httpServer?.once("listening", () => {
@@ -508,28 +585,28 @@ export function spicetify(options: SpicetifyPluginOptions = {}): PluginOption[] 
     },
 
     closeServer({ reason }) {
-      const state = serverQueue.shift();
-      const root = state?.root ?? viteResolvedConfig?.root ?? resolvedRoot;
-
-      if (state) {
-        state.closed = true;
-        detachSigint(state);
-      }
-
-      const session = state?.session;
-      if (state) {
-        state.session = undefined;
-      }
-
       if (reason === "restart") {
-        if (session) {
-          deferHmrRestart(root, session);
+        const restartingEntry = [...serverStates.entries()].find(([, s]) => s.restarting);
+        const target = restartingEntry ?? [...serverStates.entries()][0];
+        if (target) {
+          const [srv, state] = target;
+          serverStates.delete(srv);
+          finalizeServerState(state, "restart");
         }
         return;
       }
 
-      session?.cleanup();
-      flushPendingHmrRestart(root);
+      const states = [...serverStates.values()];
+      serverStates.clear();
+
+      if (states.length === 0) {
+        flushPendingHmrRestart(viteResolvedConfig?.root ?? resolvedRoot);
+        return;
+      }
+
+      for (const state of states) {
+        finalizeServerState(state, reason);
+      }
     },
   };
 

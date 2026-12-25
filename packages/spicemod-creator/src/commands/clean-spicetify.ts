@@ -1,9 +1,18 @@
 import { Command } from "commander";
+import * as v from "valibot";
 
 import { CHECK, CROSS, DOCS_LINK } from "@/constants";
 import { env } from "@/env";
 import { pc, urlSlugify } from "@/utils/common";
+import { safeParse } from "@/utils/schema";
+import { formatSpicetifyError } from "@/utils/spicetify/backupState";
 import { resolveViteSpicetifyProject } from "@/utils/vite-config";
+
+const CleanSpicetifyOptionsSchema = v.object({
+  all: v.optional(v.boolean()),
+});
+
+type CleanSpicetifyOptions = v.InferOutput<typeof CleanSpicetifyOptionsSchema>;
 
 type CleanupArtifacts = {
   extensions: string[];
@@ -95,6 +104,67 @@ function removeCollectedArtifacts(
   }
 }
 
+export async function runCleanSpicetify(opts: CleanSpicetifyOptions = {}): Promise<void> {
+  if (env.skipSpicetify) {
+    throw new Error("Spicetify cleanup is disabled because SPICETIFY_SKIP or CI is set.");
+  }
+
+  const log = (message: string) => {
+    if (!env.quiet) console.log(message);
+  };
+
+  const [
+    { getSpicetifyConfig, runSpice },
+    {
+      cleanupHmrCustomApp,
+      cleanupHmrExtension,
+      cleanupHmrTheme,
+      findHmrExtensions,
+      findMarkedHmrCustomApps,
+      findMarkedHmrThemes,
+    },
+  ] = await Promise.all([import("@/utils/spicetify"), import("@/utils/hmr")]);
+
+  const spiceConfig = await getSpicetifyConfig();
+  const configuredExtensions = new Set(spiceConfig.AdditionalOptions.extensions);
+  const configuredCustomApps = new Set(spiceConfig.AdditionalOptions.custom_apps);
+
+  const finders: HmrArtifactFinders = {
+    findHmrExtensions,
+    findMarkedHmrCustomApps,
+    findMarkedHmrThemes,
+  };
+  const artifacts = opts.all
+    ? collectAllHmrArtifacts(configuredExtensions, finders)
+    : await collectCurrentHmrArtifacts(configuredExtensions, finders);
+
+  const allNames = [...artifacts.extensions, ...artifacts.customApps, ...artifacts.themes];
+  if (allNames.length === 0) {
+    log(pc.blue("No HMR artifacts found to clean."));
+    return;
+  }
+
+  log(pc.yellow(`Removing: ${allNames.join(", ")}...`));
+  removeCollectedArtifacts(artifacts, configuredExtensions, configuredCustomApps, {
+    cleanupHmrExtension,
+    cleanupHmrCustomApp,
+    cleanupHmrTheme,
+  });
+
+  const applyResult = runSpice(["apply"]);
+  if (applyResult.error || applyResult.status !== 0) {
+    const applyErr = applyResult.error as NodeJS.ErrnoException | undefined;
+    if (applyErr?.code === "ENOENT") {
+      throw applyErr;
+    }
+    const reason =
+      applyResult.stderr?.trim() || applyResult.error?.message || `exit code ${applyResult.status}`;
+    throw new Error(`"${env.spicetifyBin} apply" failed: ${reason}`);
+  }
+
+  log(pc.green(`${CHECK} Cleanup successful.`));
+}
+
 export const cleanSpicetify = new Command("clean-spicetify")
   .description(
     "Remove HMR extensions, themes, and custom apps added by Spicemod Creator from Spicetify",
@@ -109,62 +179,12 @@ Examples:
 
 Docs: ${DOCS_LINK}guides/dev-and-hmr/#manual-cleanup`,
   )
-  .action(async (opts) => {
-    const [
-      { getSpicetifyConfig, runSpice },
-      {
-        cleanupHmrCustomApp,
-        cleanupHmrExtension,
-        cleanupHmrTheme,
-        findHmrExtensions,
-        findMarkedHmrCustomApps,
-        findMarkedHmrThemes,
-      },
-    ] = await Promise.all([import("@/utils/spicetify"), import("@/utils/hmr")]);
-
+  .action(async (rawOpts) => {
     try {
-      const spiceConfig = await getSpicetifyConfig();
-      const configuredExtensions = new Set(spiceConfig.AdditionalOptions.extensions);
-      const configuredCustomApps = new Set(spiceConfig.AdditionalOptions.custom_apps);
-
-      const finders: HmrArtifactFinders = {
-        findHmrExtensions,
-        findMarkedHmrCustomApps,
-        findMarkedHmrThemes,
-      };
-      const artifacts = opts.all
-        ? collectAllHmrArtifacts(configuredExtensions, finders)
-        : await collectCurrentHmrArtifacts(configuredExtensions, finders);
-
-      const allNames = [...artifacts.extensions, ...artifacts.customApps, ...artifacts.themes];
-      if (allNames.length === 0) {
-        if (!env.quiet) {
-          console.log(pc.blue("No HMR artifacts found to clean."));
-        }
-        return;
-      }
-
-      if (!env.quiet) {
-        console.log(pc.yellow(`Removing: ${allNames.join(", ")}...`));
-      }
-      removeCollectedArtifacts(artifacts, configuredExtensions, configuredCustomApps, {
-        cleanupHmrExtension,
-        cleanupHmrCustomApp,
-        cleanupHmrTheme,
-      });
-
-      const applyResult = runSpice(["apply"]);
-      if (applyResult.error || applyResult.status !== 0) {
-        const reason =
-          applyResult.stderr || applyResult.error?.message || `exit code ${applyResult.status}`;
-        throw new Error(`Failed to apply Spicetify config: ${reason}`);
-      }
-
-      if (!env.quiet) {
-        console.log(pc.green(`${CHECK} Cleanup successful.`));
-      }
+      const opts = safeParse(CleanSpicetifyOptionsSchema, rawOpts);
+      await runCleanSpicetify(opts);
     } catch (e) {
-      console.error(pc.red(`${CROSS} Cleanup failed: `), e);
+      console.error(pc.red(`${CROSS} Cleanup failed: ${formatSpicetifyError(e)}`));
       process.exitCode = 1;
     }
   });

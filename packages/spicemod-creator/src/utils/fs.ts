@@ -7,12 +7,7 @@ import { replace } from "@/utils/replace";
 export { replace };
 
 export function mkdirp(dir: string): void {
-  try {
-    mkdirSync(dir, { recursive: true });
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException)?.code === "EEXIST") return;
-    throw e;
-  }
+  mkdirSync(dir, { recursive: true });
 }
 
 export function dist(path: string, url = import.meta.url): string {

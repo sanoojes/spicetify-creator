@@ -74,6 +74,7 @@ vi.mock("@/utils/spicetify", () => ({
 }));
 
 import {
+  cleanupHmrCustomApp,
   deferHmrRestart,
   findHmrExtensions,
   findMarkedHmrCustomApps,
@@ -89,6 +90,8 @@ import {
 } from "@/utils/hmr";
 
 const tempDirs: string[] = [];
+let prevSpicetifySkip: string | undefined;
+let prevCI: string | undefined;
 
 function makeTempDir(prefix: string): string {
   const dir = mkdtempSync(join(tmpdir(), prefix));
@@ -97,6 +100,10 @@ function makeTempDir(prefix: string): string {
 }
 
 beforeEach(() => {
+  prevSpicetifySkip = process.env.SPICETIFY_SKIP;
+  prevCI = process.env.CI;
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  vi.spyOn(console, "log").mockImplementation(() => {});
   spiceState.userdataDir = makeTempDir("sc-spice-userdata-");
   spiceState.extensions = [];
   spiceState.customApps = [];
@@ -110,6 +117,11 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
+  if (prevSpicetifySkip === undefined) delete process.env.SPICETIFY_SKIP;
+  else process.env.SPICETIFY_SKIP = prevSpicetifySkip;
+  if (prevCI === undefined) delete process.env.CI;
+  else process.env.CI = prevCI;
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop();
     if (dir) rmSync(dir, { recursive: true, force: true });
@@ -143,6 +155,114 @@ function createCustomAppTestFixture(prefix: string): {
       serverConfig: {},
     },
   };
+}
+
+function createThemeTestFixture(
+  prefix: string,
+  options: {
+    js?: string;
+    css?: string;
+    colorIni?: string;
+    colorScheme?: string;
+  } = {},
+): {
+  projectRoot: string;
+  config: ResolvedSpicetifyConfig;
+} {
+  const projectRoot = makeTempDir(prefix);
+  const srcDir = join(projectRoot, "src");
+  mkdirSync(srcDir, { recursive: true });
+  const jsEntry = join(srcDir, "app.ts");
+  const cssEntry = join(srcDir, "app.css");
+  writeFileSync(jsEntry, options.js ?? "console.log('theme');");
+  writeFileSync(cssEntry, options.css ?? "body {}");
+
+  let schemes: string | undefined;
+  if (options.colorIni !== undefined) {
+    schemes = join(srcDir, "color.ini");
+    writeFileSync(schemes, options.colorIni);
+  }
+
+  return {
+    projectRoot,
+    config: {
+      type: "theme",
+      name: "My Theme",
+      format: "esm",
+      entry: { js: jsEntry, css: cssEntry },
+      ...(schemes !== undefined ? { schemes } : {}),
+      ...(options.colorScheme !== undefined ? { colorScheme: options.colorScheme } : {}),
+      react: false,
+      externals: {},
+      copy: true,
+      apply: false,
+      serverConfig: {},
+    },
+  };
+}
+
+async function assertHmrRestartLifecycle(params: {
+  projectRoot: string;
+  config: ResolvedSpicetifyConfig;
+  baseDir: string;
+  expectedKind?: string;
+  initialId: string;
+  switchedId: string;
+  onSwitched?: () => void;
+  onFlushed?: () => void;
+}): Promise<void> {
+  const {
+    projectRoot,
+    config,
+    baseDir,
+    expectedKind,
+    initialId,
+    switchedId,
+    onSwitched,
+    onFlushed,
+  } = params;
+  const applyCount = () => spiceState.runCalls.filter((args) => args[0] === "apply").length;
+
+  const session1 = await reconcileHmrInjection(
+    "http://localhost:54321",
+    config,
+    54321,
+    projectRoot,
+  );
+  if (expectedKind) expect(session1.kind).toBe(expectedKind);
+  expect(session1.id).toBe(initialId);
+  expect(applyCount()).toBe(1);
+
+  // Unchanged config restart: defer old session, reconcile new server -> zero extra spicetify apply
+  deferHmrRestart(projectRoot, session1);
+  const session2 = await reconcileHmrInjection(
+    "http://localhost:54321",
+    config,
+    54321,
+    projectRoot,
+  );
+  expect(session2).toBe(session1);
+  expect(applyCount()).toBe(1);
+
+  // Restart with changed port/id: cleans old id without extra apply, injects new id with one apply
+  deferHmrRestart(projectRoot, session2);
+  const session3 = await reconcileHmrInjection(
+    "http://localhost:54322",
+    config,
+    54322,
+    projectRoot,
+  );
+  expect(session3.id).toBe(switchedId);
+  expect(existsSync(join(baseDir, initialId))).toBe(false);
+  expect(existsSync(join(baseDir, switchedId))).toBe(true);
+  onSwitched?.();
+  expect(applyCount()).toBe(2);
+
+  // Deferred session flushed on failed restart / server close
+  deferHmrRestart(projectRoot, session3);
+  flushPendingHmrRestart(projectRoot);
+  expect(existsSync(join(baseDir, switchedId))).toBe(false);
+  onFlushed?.();
 }
 
 describe("utils/hmr", () => {
@@ -254,76 +374,32 @@ describe("utils/hmr", () => {
   it("keeps active custom-app loader across unchanged config restarts and swaps cleanly when id changes", async () => {
     const { projectRoot, config: baseConfig } = createCustomAppTestFixture("sc-app-restart-");
 
-    const session1 = await reconcileHmrInjection(
-      "http://localhost:54321",
-      baseConfig,
-      54321,
+    await assertHmrRestartLifecycle({
       projectRoot,
-    );
-    const applyCountAfterStart = spiceState.runCalls.filter((args) => args[0] === "apply").length;
-    expect(applyCountAfterStart).toBe(1);
-
-    // Unchanged config restart: defer old session, reconcile new server -> zero extra spicetify apply
-    deferHmrRestart(projectRoot, session1);
-    const session2 = await reconcileHmrInjection(
-      "http://localhost:54321",
-      baseConfig,
-      54321,
-      projectRoot,
-    );
-    expect(session2).toBe(session1);
-    expect(spiceState.runCalls.filter((args) => args[0] === "apply")).toHaveLength(1);
-
-    // Restart with changed port/id: cleans old id without extra apply, injects new id with one apply
-    deferHmrRestart(projectRoot, session2);
-    const session3 = await reconcileHmrInjection(
-      "http://localhost:54322",
-      baseConfig,
-      54322,
-      projectRoot,
-    );
-    expect(session3.id).toBe("my-app-54322");
-    expect(existsSync(join(spiceState.userdataDir, "CustomApps", "my-app"))).toBe(false);
-    expect(existsSync(join(spiceState.userdataDir, "CustomApps", "my-app-54322"))).toBe(true);
-    expect(spiceState.customApps).toEqual(["my-app-54322"]);
-    expect(spiceState.runCalls.filter((args) => args[0] === "apply")).toHaveLength(2);
-
-    // Deferred session flushed on failed restart / server close
-    deferHmrRestart(projectRoot, session3);
-    flushPendingHmrRestart(projectRoot);
-    expect(existsSync(join(spiceState.userdataDir, "CustomApps", "my-app-54322"))).toBe(false);
-    expect(spiceState.customApps).toEqual([]);
+      config: baseConfig,
+      baseDir: join(spiceState.userdataDir, "CustomApps"),
+      initialId: "my-app",
+      switchedId: "my-app-54322",
+      onSwitched: () => {
+        expect(spiceState.customApps).toEqual(["my-app-54322"]);
+      },
+      onFlushed: () => {
+        expect(spiceState.customApps).toEqual([]);
+      },
+    });
   });
 
   it("injects a dev theme loader for themes instead of an extension and restores previous theme settings on cleanup", async () => {
-    const projectRoot = makeTempDir("sc-theme-proj-");
-    const srcDir = join(projectRoot, "src");
-    mkdirSync(srcDir, { recursive: true });
-    const jsEntry = join(srcDir, "app.ts");
-    const cssEntry = join(srcDir, "app.css");
-    const colorIni = join(srcDir, "color.ini");
-    writeFileSync(jsEntry, "console.log('theme');");
-    writeFileSync(cssEntry, "body { color: pink; }");
-    writeFileSync(colorIni, "[Base]\ntext = ffffff\nmain = 112233\n");
+    const { projectRoot, config } = createThemeTestFixture("sc-theme-proj-", {
+      css: "body { color: pink; }",
+      colorIni: "[Base]\ntext = ffffff\nmain = 112233\n",
+      colorScheme: "Base",
+    });
 
     spiceState.currentTheme = "Comfy";
     spiceState.colorScheme = "Comfy-Dark";
     spiceState.injectThemeJs = "0";
     spiceState.injectCss = "0";
-
-    const config: ResolvedSpicetifyConfig = {
-      type: "theme",
-      name: "My Theme",
-      format: "esm",
-      entry: { js: jsEntry, css: cssEntry },
-      schemes: colorIni,
-      colorScheme: "Base",
-      react: false,
-      externals: {},
-      copy: true,
-      apply: false,
-      serverConfig: {},
-    };
 
     const cleanup = await injectHMRTheme("http://localhost:54321", config, 54321, projectRoot);
     const themeDir = join(spiceState.userdataDir, "Themes", "my-theme");
@@ -355,13 +431,10 @@ describe("utils/hmr", () => {
   });
 
   it("backs up an existing production theme, tolerates restarts, and restores files on cleanup", async () => {
-    const projectRoot = makeTempDir("sc-theme-backup-");
-    const srcDir = join(projectRoot, "src");
-    mkdirSync(srcDir, { recursive: true });
-    const jsEntry = join(srcDir, "app.ts");
-    const cssEntry = join(srcDir, "app.css");
-    writeFileSync(jsEntry, "console.log('theme dev');");
-    writeFileSync(cssEntry, "body { color: cyan; }");
+    const { projectRoot, config } = createThemeTestFixture("sc-theme-backup-", {
+      js: "console.log('theme dev');",
+      css: "body { color: cyan; }",
+    });
 
     const themeDir = join(spiceState.userdataDir, "Themes", "my-theme");
     mkdirSync(themeDir, { recursive: true });
@@ -370,18 +443,6 @@ describe("utils/hmr", () => {
     writeFileSync(join(themeDir, "color.ini"), "[Ocean]\ntext = FFFFFF\n");
     spiceState.currentTheme = "my-theme";
     spiceState.colorScheme = "Ocean";
-
-    const config: ResolvedSpicetifyConfig = {
-      type: "theme",
-      name: "My Theme",
-      format: "esm",
-      entry: { js: jsEntry, css: cssEntry },
-      react: false,
-      externals: {},
-      copy: true,
-      apply: false,
-      serverConfig: {},
-    };
 
     const cleanup1 = await injectHMRTheme("http://localhost:54321", config, 54321, projectRoot);
     expect(readFileSync(join(themeDir, "user.css"), "utf8")).toContain("Dev HMR Theme");
@@ -402,67 +463,45 @@ describe("utils/hmr", () => {
   });
 
   it("reconciles theme HMR sessions across unchanged restarts and port switches", async () => {
-    const projectRoot = makeTempDir("sc-theme-restart-");
-    const srcDir = join(projectRoot, "src");
-    mkdirSync(srcDir, { recursive: true });
-    const jsEntry = join(srcDir, "app.ts");
-    const cssEntry = join(srcDir, "app.css");
-    writeFileSync(jsEntry, "console.log('theme');");
-    writeFileSync(cssEntry, "body {}");
+    const { projectRoot, config } = createThemeTestFixture("sc-theme-restart-", {
+      colorScheme: "Base",
+    });
 
     spiceState.currentTheme = "Sleek";
     spiceState.colorScheme = "Wealthy";
 
-    const config: ResolvedSpicetifyConfig = {
-      type: "theme",
-      name: "My Theme",
-      format: "esm",
-      entry: { js: jsEntry, css: cssEntry },
-      colorScheme: "Base",
-      react: false,
-      externals: {},
-      copy: true,
-      apply: false,
-      serverConfig: {},
-    };
-
-    const session1 = await reconcileHmrInjection(
-      "http://localhost:54321",
-      config,
-      54321,
+    await assertHmrRestartLifecycle({
       projectRoot,
-    );
-    expect(session1.kind).toBe("theme");
-    expect(session1.id).toBe("my-theme");
-    expect(spiceState.runCalls.filter((args) => args[0] === "apply")).toHaveLength(1);
-
-    deferHmrRestart(projectRoot, session1);
-    const session2 = await reconcileHmrInjection(
-      "http://localhost:54321",
       config,
-      54321,
-      projectRoot,
-    );
-    expect(session2).toBe(session1);
-    expect(spiceState.runCalls.filter((args) => args[0] === "apply")).toHaveLength(1);
+      baseDir: join(spiceState.userdataDir, "Themes"),
+      expectedKind: "theme",
+      initialId: "my-theme",
+      switchedId: "my-theme-54322",
+      onSwitched: () => {
+        expect(spiceState.currentTheme).toBe("my-theme-54322");
+      },
+      onFlushed: () => {
+        expect(spiceState.currentTheme).toBe("Sleek");
+        expect(spiceState.colorScheme).toBe("Wealthy");
+      },
+    });
+  });
 
-    deferHmrRestart(projectRoot, session2);
-    const session3 = await reconcileHmrInjection(
-      "http://localhost:54322",
-      config,
-      54322,
-      projectRoot,
+  it("refuses to wipe destDir when backup files directory is missing during restore", () => {
+    const appDir = join(spiceState.userdataDir, "CustomApps", "my-app");
+    const backupDir = join(spiceState.userdataDir, ".sc-hmr-backups", "my-app");
+    mkdirSync(appDir, { recursive: true });
+    mkdirSync(backupDir, { recursive: true });
+    writeFileSync(join(appDir, "index.js"), "// keep-me");
+    writeFileSync(join(appDir, HMR_MARKER_FILE), "1");
+    writeFileSync(
+      join(backupDir, "metadata.json"),
+      JSON.stringify({ customAppId: "my-app", wasEnabled: true, hadExistingDir: true }),
     );
-    expect(session3.id).toBe("my-theme-54322");
-    expect(existsSync(join(spiceState.userdataDir, "Themes", "my-theme"))).toBe(false);
-    expect(existsSync(join(spiceState.userdataDir, "Themes", "my-theme-54322"))).toBe(true);
-    expect(spiceState.currentTheme).toBe("my-theme-54322");
-    expect(spiceState.runCalls.filter((args) => args[0] === "apply")).toHaveLength(2);
 
-    deferHmrRestart(projectRoot, session3);
-    flushPendingHmrRestart(projectRoot);
-    expect(existsSync(join(spiceState.userdataDir, "Themes", "my-theme-54322"))).toBe(false);
-    expect(spiceState.currentTheme).toBe("Sleek");
-    expect(spiceState.colorScheme).toBe("Wealthy");
+    expect(() => cleanupHmrCustomApp("my-app", { apply: false })).toThrow(
+      /Backup files directory is missing/,
+    );
+    expect(readFileSync(join(appDir, "index.js"), "utf8")).toBe("// keep-me");
   });
 });

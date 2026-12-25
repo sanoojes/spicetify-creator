@@ -93,4 +93,23 @@ no_equals_here
       'src/color.ini:2:1 - Color key "orphan" appears outside of any [SchemeName] section.',
     );
   });
+
+  it("handles prototype-named sections safely and reports empty-section warning on header line", () => {
+    const raw = `
+[constructor]
+text = FFFFFF
+
+[__proto__]
+`;
+
+    const result = parseColorIni(raw, "/repo/src/color.ini");
+    expect(result.ok).toBe(true);
+    expect(result.errors).toEqual([]);
+    expect(result.schemes["constructor" as string]?.text).toBe("ffffff");
+    expect(result.warnings).toHaveLength(1);
+    expect(result.warnings[0]).toMatchObject({
+      line: 5,
+      message: 'Color scheme "[__proto__]" defines no color keys.',
+    });
+  });
 });

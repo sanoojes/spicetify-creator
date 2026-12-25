@@ -1,12 +1,4 @@
-import {
-  copyFileSync,
-  cpSync,
-  existsSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { copyFileSync, existsSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 
 import { getOutputFormatInfo } from "@/config";
@@ -20,6 +12,15 @@ import {
   runSpice,
 } from "@/utils/spicetify";
 import { resolveDestinationDir, resolveSpicetifyIdentifier } from "@/utils/spicetify/apply";
+import {
+  applyThemeSpicetifyConfig,
+  assertSpiceSuccess,
+  readBackupMetadata,
+  restoreDirBackupFiles,
+  restoreThemeSettings,
+  type ThemeSettingsBackup,
+  writeDirBackupSnapshot,
+} from "@/utils/spicetify/backupState";
 import type { SpicetifyConfig } from "@/utils/spicetify/schema";
 
 const PREVIEW_BACKUP_DIR_NAME = ".sc-preview-backups";
@@ -41,14 +42,9 @@ type CustomAppPreviewMeta = {
   hadExistingDir: boolean;
 };
 
-type ThemePreviewMeta = {
+type ThemePreviewMeta = ThemeSettingsBackup & {
   kind: "theme";
   id: string;
-  hadExistingDir: boolean;
-  previousTheme: string;
-  previousColorScheme: string;
-  previousInjectThemeJs: string;
-  previousInjectCss: string;
 };
 
 type PreviewBackupMeta = ExtensionPreviewMeta | CustomAppPreviewMeta | ThemePreviewMeta;
@@ -59,16 +55,6 @@ function getPreviewBackupRoot(): string {
 
 function getPreviewBackupDir(kind: PreviewKind, id: string): string {
   return resolve(getPreviewBackupRoot(), kind, id);
-}
-
-function readPreviewMeta<T extends PreviewBackupMeta>(backupDir: string): T | undefined {
-  const metaPath = resolve(backupDir, PREVIEW_META_FILE);
-  if (!existsSync(metaPath)) return undefined;
-  try {
-    return JSON.parse(readFileSync(metaPath, "utf8")) as T;
-  } catch {
-    return undefined;
-  }
 }
 
 function getKindForType(type: ResolvedSpicetifyConfig["type"]): PreviewKind {
@@ -101,10 +87,10 @@ export function savePreviewBackup(
       wasEnabled,
       hadExistingFile,
     };
-    writeFileSync(resolve(backupDir, PREVIEW_META_FILE), JSON.stringify(meta, null, 2));
     if (hadExistingFile) {
       copyFileSync(extPath, resolve(backupDir, "file"));
     }
+    writeFileSync(resolve(backupDir, PREVIEW_META_FILE), JSON.stringify(meta, null, 2));
     return;
   }
 
@@ -118,12 +104,7 @@ export function savePreviewBackup(
       wasEnabled,
       hadExistingDir,
     };
-    writeFileSync(resolve(backupDir, PREVIEW_META_FILE), JSON.stringify(meta, null, 2));
-    if (hadExistingDir) {
-      const filesDir = resolve(backupDir, "files");
-      mkdirp(filesDir);
-      cpSync(destDir, filesDir, { recursive: true });
-    }
+    writeDirBackupSnapshot(destDir, backupDir, PREVIEW_META_FILE, meta, hadExistingDir);
     return;
   }
 
@@ -138,12 +119,11 @@ export function savePreviewBackup(
     previousInjectThemeJs: spiceConfig.Setting.inject_theme_js || "1",
     previousInjectCss: spiceConfig.Setting.inject_css || "1",
   };
-  writeFileSync(resolve(backupDir, PREVIEW_META_FILE), JSON.stringify(meta, null, 2));
-  if (hadExistingDir) {
-    const filesDir = resolve(backupDir, "files");
-    mkdirp(filesDir);
-    cpSync(destDir, filesDir, { recursive: true });
-  }
+  writeDirBackupSnapshot(destDir, backupDir, PREVIEW_META_FILE, meta, hadExistingDir);
+}
+
+function runSpiceChecked(args: string[]): void {
+  assertSpiceSuccess(args, runSpice(args));
 }
 
 export function applyPreviewSpicetifyConfig(
@@ -153,83 +133,51 @@ export function applyPreviewSpicetifyConfig(
   colorScheme?: string,
 ): void {
   if (config.type === "extension") {
-    runSpice(["config", "extensions", identifier]);
+    runSpiceChecked(["config", "extensions", identifier]);
     return;
   }
 
   if (config.type === "custom-app") {
-    runSpice(["config", "custom_apps", identifier]);
+    runSpiceChecked(["config", "custom_apps", identifier]);
     return;
   }
 
-  runSpice(["config", "current_theme", identifier]);
   const activeColorScheme = colorScheme ?? config.colorScheme;
-  if (activeColorScheme) {
-    runSpice(["config", "color_scheme", activeColorScheme]);
-  }
-  if (spiceConfig.Setting.inject_theme_js !== "1") {
-    runSpice(["config", "inject_theme_js", "1"]);
-  }
-  if (spiceConfig.Setting.inject_css !== "1") {
-    runSpice(["config", "inject_css", "1"]);
-  }
+  applyThemeSpicetifyConfig(identifier, activeColorScheme, spiceConfig);
 }
 
 export function restorePreviewByKindAndId(kind: PreviewKind, id: string): boolean {
   const backupDir = getPreviewBackupDir(kind, id);
-  const meta = readPreviewMeta(backupDir);
+  const meta = readBackupMetadata<PreviewBackupMeta>(backupDir, PREVIEW_META_FILE);
   if (!meta) return false;
 
   if (meta.kind === "extension") {
     const extPath = resolve(getExtensionDir(), meta.identifier);
     const backupFile = resolve(backupDir, "file");
-    rmSync(extPath, { force: true });
-    if (meta.hadExistingFile && existsSync(backupFile)) {
+    if (meta.hadExistingFile) {
+      if (!existsSync(backupFile)) {
+        throw new Error(`Backup file is missing: ${backupFile}`);
+      }
       mkdirp(getExtensionDir());
+      rmSync(extPath, { force: true });
       copyFileSync(backupFile, extPath);
+    } else {
+      rmSync(extPath, { force: true });
     }
     if (!meta.wasEnabled) {
-      runSpice(["config", "extensions", `${meta.identifier}-`]);
+      runSpiceChecked(["config", "extensions", `${meta.identifier}-`]);
     }
-    rmSync(backupDir, { recursive: true, force: true });
-    return true;
-  }
+  } else {
+    const destDir = resolveDestinationDir(meta.kind, meta.id);
+    restoreDirBackupFiles(destDir, backupDir, meta.hadExistingDir);
 
-  if (meta.kind === "custom-app") {
-    const destDir = resolveDestinationDir("custom-app", meta.id);
-    const filesDir = resolve(backupDir, "files");
-    rmSync(destDir, { recursive: true, force: true });
-    if (meta.hadExistingDir && existsSync(filesDir)) {
-      mkdirp(destDir);
-      cpSync(filesDir, destDir, { recursive: true });
+    if (meta.kind === "custom-app") {
+      if (!meta.wasEnabled) {
+        runSpiceChecked(["config", "custom_apps", `${meta.id}-`]);
+      }
+    } else {
+      restoreThemeSettings(meta.id, meta);
     }
-    if (!meta.wasEnabled) {
-      runSpice(["config", "custom_apps", `${meta.id}-`]);
-    }
-    rmSync(backupDir, { recursive: true, force: true });
-    return true;
-  }
-
-  const destDir = resolveDestinationDir("theme", meta.id);
-  const filesDir = resolve(backupDir, "files");
-  rmSync(destDir, { recursive: true, force: true });
-  if (meta.hadExistingDir && existsSync(filesDir)) {
-    mkdirp(destDir);
-    cpSync(filesDir, destDir, { recursive: true });
-  }
-
-  const restoredTheme =
-    meta.previousTheme && (meta.previousTheme !== meta.id || meta.hadExistingDir)
-      ? meta.previousTheme
-      : "";
-  runSpice(["config", "current_theme", restoredTheme]);
-  runSpice(["config", "color_scheme", meta.previousColorScheme]);
-
-  if (meta.previousInjectThemeJs && meta.previousInjectThemeJs !== "1") {
-    runSpice(["config", "inject_theme_js", meta.previousInjectThemeJs]);
-  }
-  if (meta.previousInjectCss && meta.previousInjectCss !== "1") {
-    runSpice(["config", "inject_css", meta.previousInjectCss]);
   }
 
   rmSync(backupDir, { recursive: true, force: true });

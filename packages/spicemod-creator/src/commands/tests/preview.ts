@@ -27,63 +27,72 @@ vi.mock("@/env", () => ({
   },
 }));
 
-vi.mock("@/utils/spicetify", () => ({
-  getExtensionDir: () => join(state.userdataDir, "Extensions"),
-  getThemesDir: () => join(state.userdataDir, "Themes"),
-  getCustomAppsDir: () => join(state.userdataDir, "CustomApps"),
-  getSpicetifyConfig: async () => ({
-    Setting: {
-      spotify_path: "/opt/spotify",
-      prefs_path: "/opt/spotify/prefs",
-      inject_theme_js: state.injectThemeJs,
-      inject_css: state.injectCss,
-      current_theme: state.currentTheme,
-      color_scheme: state.colorScheme,
-      always_enable_devtools: "0",
-    },
-    AdditionalOptions: {
-      experimental_features: "0",
-      extensions: [...state.extensions],
-      custom_apps: [...state.customApps],
-    },
-    Backup: {
-      version: "1.0.0",
-      with: "2.0.0",
-    },
-  }),
-  runSpice: (args: string[]) => {
-    state.runCalls.push(args);
-    if (args[0] === "apply") {
-      state.applyCount += 1;
-    } else if (args[0] === "config") {
-      const [, key, value] = args;
-      if (key === "extensions" && value) {
-        if (value.endsWith("-")) {
-          const target = value.slice(0, -1);
-          state.extensions = state.extensions.filter((item) => item !== target);
-        } else if (!state.extensions.includes(value)) {
-          state.extensions.push(value);
-        }
-      } else if (key === "custom_apps" && value) {
-        if (value.endsWith("-")) {
-          const target = value.slice(0, -1);
-          state.customApps = state.customApps.filter((item) => item !== target);
-        } else if (!state.customApps.includes(value)) {
-          state.customApps.push(value);
-        }
-      } else if (key === "current_theme" && value !== undefined) {
-        state.currentTheme = value;
-      } else if (key === "color_scheme" && value !== undefined) {
-        state.colorScheme = value;
-      } else if (key === "inject_theme_js" && value !== undefined) {
-        state.injectThemeJs = value;
-      } else if (key === "inject_css" && value !== undefined) {
-        state.injectCss = value;
-      }
+vi.mock("@/utils/spicetify", () => {
+  const listFields = {
+    extensions: "extensions",
+    custom_apps: "customApps",
+  } as const;
+  const scalarFields = {
+    current_theme: "currentTheme",
+    color_scheme: "colorScheme",
+    inject_theme_js: "injectThemeJs",
+    inject_css: "injectCss",
+  } as const;
+
+  const updateList = (list: string[], entry: string): string[] => {
+    if (entry.endsWith("-")) {
+      const target = entry.slice(0, -1);
+      return list.filter((item) => item !== target);
     }
-    return { status: 0, stdout: "", stderr: "" };
-  },
-}));
+    return list.includes(entry) ? list : [...list, entry];
+  };
+
+  return {
+    getExtensionDir: () => join(state.userdataDir, "Extensions"),
+    getThemesDir: () => join(state.userdataDir, "Themes"),
+    getCustomAppsDir: () => join(state.userdataDir, "CustomApps"),
+    getSpicetifyConfig: async () => ({
+      Setting: {
+        spotify_path: "/opt/spotify",
+        prefs_path: "/opt/spotify/prefs",
+        inject_theme_js: state.injectThemeJs,
+        inject_css: state.injectCss,
+        current_theme: state.currentTheme,
+        color_scheme: state.colorScheme,
+        always_enable_devtools: "0",
+      },
+      AdditionalOptions: {
+        experimental_features: "0",
+        extensions: [...state.extensions],
+        custom_apps: [...state.customApps],
+      },
+      Backup: {
+        version: "1.0.0",
+        with: "2.0.0",
+      },
+    }),
+    runSpice: (args: string[]) => {
+      state.runCalls.push(args);
+      const ok = { status: 0, stdout: "", stderr: "" };
+      const [command, key, value] = args;
+
+      if (command === "apply") {
+        state.applyCount += 1;
+        return ok;
+      }
+      if (command !== "config" || key === undefined || value === undefined) return ok;
+
+      if (Object.hasOwn(listFields, key) && value) {
+        const field = listFields[key as keyof typeof listFields];
+        state[field] = updateList(state[field], value);
+      } else if (Object.hasOwn(scalarFields, key)) {
+        const field = scalarFields[key as keyof typeof scalarFields];
+        state[field] = value;
+      }
+      return ok;
+    },
+  };
+});
 
 import { previewProject } from "@/commands/preview";
 import { resolveSpicetifyConfig } from "@/config";
@@ -124,7 +133,7 @@ afterEach(() => {
 });
 
 describe("commands/preview", () => {
-  it("collects built artifacts per project type and rejects missing outputs", () => {
+  it("collects built extension artifacts and rejects missing dist directory", () => {
     const extRoot = createTempDir("sc-collect-ext-");
     mkdirSync(join(extRoot, "src"), { recursive: true });
     mkdirSync(join(extRoot, "dist"), { recursive: true });

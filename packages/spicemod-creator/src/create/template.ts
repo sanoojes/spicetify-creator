@@ -1,8 +1,6 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
-import { log } from "@clack/prompts";
-
 import {
   CONFIG_REF_LINK,
   DISCORD_LINK,
@@ -193,17 +191,16 @@ export function setupTemplateFiles(options: Options, targetDir: string) {
     const dest = join(targetDir, file.to);
 
     if (!existsSync(src)) {
-      log.warn(`[Template] Source missing: ${src}`);
-      continue;
+      throw new Error(`[Template] Source missing: ${src}`);
     }
 
     mkdirp(dirname(dest));
 
-    let content = readFileSync(src, "utf8");
     if (file.action?.modify) {
-      content = file.action.modify(content, options);
+      const content = file.action.modify(readFileSync(src, "utf8"), options);
+      writeFileSync(dest, content, "utf8");
+    } else {
+      writeFileSync(dest, readFileSync(src));
     }
-
-    writeFileSync(dest, content, "utf8");
   }
 }

@@ -33,9 +33,11 @@ afterEach(() => {
   spinnerMock.start.mockReset();
   spinnerMock.stop.mockReset();
   spinnerMock.error.mockReset();
+  spinnerMock.cancel.mockReset();
+  spinnerMock.message.mockReset();
+  spinnerMock.clear.mockReset();
   logMock.error.mockReset();
   logMock.warn.mockReset();
-  process.exitCode = undefined;
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop();
     if (dir) rmSync(dir, { recursive: true, force: true });

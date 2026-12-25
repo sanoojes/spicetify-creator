@@ -14,7 +14,8 @@ export function urlSlugify(text: string) {
     .trim()
     .replace(/\s+/g, "-")
     .replace(/[^\w-]+/g, "")
-    .replace(/--+/g, "-");
+    .replace(/--+/g, "-")
+    .replace(/^-+|-+$/g, "");
 }
 
 export function varSlugify(text: string) {

@@ -1,7 +1,6 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { cancel, log } from "@clack/prompts";
 import { version } from "@package.json" with { type: "json" };
 
 import type { Options } from "@/create";
@@ -142,9 +141,7 @@ export function writePackageJSON(packageJSON: PackageJSON, targetDir: string): v
     writeFileSync(filePath, data, "utf8");
   } catch (e) {
     const message = e instanceof Error ? e.message : "Unknown error";
-    log.error(`Failed to write package.json: ${message}`);
-    cancel("Exiting...");
-    process.exit(1);
+    throw new Error(`Failed to write package.json: ${message}`, { cause: e });
   }
 }
 

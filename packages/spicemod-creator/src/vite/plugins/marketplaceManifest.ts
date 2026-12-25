@@ -50,10 +50,13 @@ function recordBundleOutputs(
   outDir: string,
   bundle: Record<string, Rolldown.OutputAsset | Rolldown.OutputChunk>,
 ): void {
+  if (cfg.type === "custom-app") return;
+
+  const entryChunk = Object.values(bundle).find(
+    (item): item is Rolldown.OutputChunk => item.type === "chunk" && item.isEntry,
+  );
+
   if (cfg.type === "extension") {
-    const entryChunk = Object.values(bundle).find(
-      (item): item is Rolldown.OutputChunk => item.type === "chunk" && item.isEntry,
-    );
     if (entryChunk) {
       const absPath = resolve(outDir, entryChunk.fileName);
       state.inMemoryPaths.add(absPath);
@@ -63,8 +66,6 @@ function recordBundleOutputs(
     }
     return;
   }
-
-  if (cfg.type !== "theme") return;
 
   const cssAsset =
     (bundle["user.css"]?.type === "asset" ? bundle["user.css"] : undefined) ??
@@ -78,9 +79,6 @@ function recordBundleOutputs(
     state.userCssAbsPath = absCss;
   }
 
-  const entryChunk = Object.values(bundle).find(
-    (item): item is Rolldown.OutputChunk => item.type === "chunk" && item.isEntry,
-  );
   if (entryChunk) {
     const absJs = resolve(outDir, entryChunk.fileName);
     state.inMemoryPaths.add(absJs);
@@ -143,24 +141,24 @@ export function marketplaceManifestPlugin(getConfig: () => ResolvedSpicetifyConf
 
       const viteRoot = viteResolvedConfig?.root ?? process.cwd();
       const repoRoot = resolveRepoRoot(viteRoot, cfg.marketplace.rootDir);
+      const roots = repoRoot !== viteRoot ? [viteRoot, repoRoot] : [viteRoot];
 
-      const watchCandidates = new Set<string>([
-        resolve(viteRoot, "package.json"),
-        ...(repoRoot !== viteRoot ? [resolve(repoRoot, "package.json")] : []),
-      ]);
+      const watchCandidates = new Set<string>(roots.map((dir) => resolve(dir, "package.json")));
 
       const addLocalCandidate = (explicit: string | undefined, globs: string[]) => {
         if (explicit) {
           if (!isHttpUrl(explicit)) {
-            watchCandidates.add(resolve(viteRoot, explicit));
-            watchCandidates.add(resolve(repoRoot, explicit));
+            for (const dir of roots) watchCandidates.add(resolve(dir, explicit));
           }
           return;
         }
-        const match =
-          findFirstGlobMatch(globs, viteRoot) ??
-          (repoRoot !== viteRoot ? findFirstGlobMatch(globs, repoRoot) : undefined);
-        if (match) watchCandidates.add(match);
+        for (const dir of roots) {
+          const match = findFirstGlobMatch(globs, dir);
+          if (match) {
+            watchCandidates.add(match);
+            return;
+          }
+        }
       };
 
       addLocalCandidate(cfg.marketplace.preview, PREVIEW_GLOBS);
@@ -194,9 +192,11 @@ export function marketplaceManifestPlugin(getConfig: () => ResolvedSpicetifyConf
         return;
       }
 
-      const collectedMain = state.mainAbsPath;
-      const collectedCss = state.userCssAbsPath;
-      const collectedThemeJs = state.builtThemeJsPath;
+      const {
+        mainAbsPath: collectedMain,
+        userCssAbsPath: collectedCss,
+        builtThemeJsPath: collectedThemeJs,
+      } = state;
       const collectedInMemory = new Set(state.inMemoryPaths);
       resetBundleAccumulators(state);
 
@@ -232,12 +232,9 @@ export function marketplaceManifestPlugin(getConfig: () => ResolvedSpicetifyConf
       if (resolved.errors.length > 0 || !resolved.entry) {
         const details = resolved.errors.map((err) => `  - ${err}`).join("\n");
         const message = `Invalid Spicetify Marketplace manifest configuration:\n${details}`;
-        if (cfg.marketplace.strict !== false) {
-          this.error(message);
-        } else {
-          log?.warn(`[spicetify:marketplace] ${message}`, { timestamp: true });
-          return;
-        }
+        if (cfg.marketplace.strict !== false) this.error(message);
+        log?.warn(`[spicetify:marketplace] ${message}`, { timestamp: true });
+        return;
       }
 
       const doc = composeManifestDocument(resolved.entry, outFileAbs, {
@@ -256,7 +253,9 @@ export function marketplaceManifestPlugin(getConfig: () => ResolvedSpicetifyConf
           fileName: relToOutDir,
           source: serializeManifestDocument(doc),
         });
-      } else if (isWrite) {
+        return;
+      }
+      if (isWrite) {
         state.pendingWrite = {
           outFileAbs,
           doc,

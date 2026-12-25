@@ -12,10 +12,9 @@ This project uses Bun workspaces and Turborepo to develop `@spicemod/creator` fr
 
 ## TODO
 
-- [] Make better documentation
-- [] Review templates and HMR setup
-- [] More framework support ?
-- [] Review the current docs (AI gen for now)
+- [ ] Review and refine the documentation in [`apps/docs/`](./apps/docs/)
+- [ ] Verify templates and HMR behavior in Spotify across extensions, themes, and custom apps
+- [ ] Evaluate additional framework support beyond React and Vanilla
 
 ## License
 

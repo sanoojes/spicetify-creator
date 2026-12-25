@@ -13,10 +13,8 @@ export type { PackageManagerType };
 
 export function getPackageManager(): PackageManagerType {
   const userAgent = env.npm_config_user_agent ?? "";
-
-  if (userAgent.startsWith("bun")) return "bun";
-  if (userAgent.startsWith("pnpm")) return "pnpm";
-  if (userAgent.startsWith("yarn")) return "yarn";
+  const detected = (["bun", "pnpm", "yarn"] as const).find((pm) => userAgent.startsWith(pm));
+  if (detected) return detected;
 
   if (process.versions.bun || basename(process.argv[0] ?? "") === "bun") {
     return "bun";
@@ -36,6 +34,7 @@ export async function installPackages(
   return new Promise((resolve, reject) => {
     const child = spawn(packageManager, args, {
       stdio: ["inherit", "pipe", "pipe"],
+      shell: process.platform === "win32",
       env: {
         ...process.env,
         ADBLOCK: "1",

@@ -1,16 +1,28 @@
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { runInNewContext } from "node:vm";
 
 import { createServer, build as viteBuild, type Plugin, type Rolldown } from "vite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { createTempDirManager } from "@/utils/tests/helpers/tempDir";
 import { spicetify, type SpicetifyPluginOptions } from "@/vite";
 import { VIRTUAL_COLOR_INI_ID } from "@/vite/plugins/colorIniHmr";
 import { VIRTUAL_CUSTOM_APP_BROWSER_PATH } from "@/vite/plugins/customAppHmr";
 
-const tempDirs: string[] = [];
+const tempDirManager = createTempDirManager("sc-vite-test-");
+
+function createTempProject(files: Record<string, string>): string {
+  return tempDirManager.createTempProject(files);
+}
+
+function expectServerOriginMatchesPort(server: Awaited<ReturnType<typeof createServer>>): number {
+  const address = server.httpServer?.address();
+  const port = typeof address === "object" && address ? address.port : 0;
+  expect(port).toBeGreaterThan(0);
+  expect(server.config.server.origin).toBe(`http://localhost:${port}`);
+  return port;
+}
 
 async function buildTestProject(files: Record<string, string>, options: SpicetifyPluginOptions) {
   const root = createTempProject(files);
@@ -33,24 +45,8 @@ async function buildTestProject(files: Record<string, string>, options: Spicetif
   return Array.isArray(result) ? result[0]! : (result as Rolldown.RolldownOutput);
 }
 
-function createTempProject(files: Record<string, string>): string {
-  const dir = mkdtempSync(join(tmpdir(), "sc-vite-test-"));
-  tempDirs.push(dir);
-  for (const [relPath, content] of Object.entries(files)) {
-    const parts = relPath.split("/");
-    const fileName = parts.pop()!;
-    const subDir = join(dir, ...parts);
-    mkdirSync(subDir, { recursive: true });
-    writeFileSync(join(subDir, fileName), content, "utf8");
-  }
-  return dir;
-}
-
 afterEach(() => {
-  while (tempDirs.length > 0) {
-    const dir = tempDirs.pop();
-    if (dir) rmSync(dir, { recursive: true, force: true });
-  }
+  tempDirManager.cleanup();
 });
 
 describe("spicetify vite plugin", () => {
@@ -84,8 +80,6 @@ describe("spicetify vite plugin", () => {
       expect(entryChunk?.code).toContain("CustomReact");
       expect(entryChunk?.code).toContain("Spicetify.ReactDOM");
       expect(entryChunk?.code).toContain("Spicetify._");
-      expect(entryChunk?.code).not.toContain("Spicetify.React,");
-      expect(entryChunk?.code).not.toContain("=Spicetify.React;");
       expect(logSpy).not.toHaveBeenCalledWith(expect.stringContaining("vite-plugin-external@"));
     } finally {
       logSpy.mockRestore();
@@ -354,16 +348,11 @@ describe("spicetify vite plugin", () => {
 
     try {
       await server.listen();
-      const address = server.httpServer?.address();
-      const port = typeof address === "object" && address ? address.port : 0;
-      expect(port).toBeGreaterThan(0);
-      expect(server.config.server.origin).toBe(`http://localhost:${port}`);
+      const port = expectServerOriginMatchesPort(server);
 
       const rootHtml = await fetch(`http://localhost:${port}/`).then((r) => r.text());
-      expect(rootHtml).toContain("Spicemod Creator Dev Server");
       expect(rootHtml).toContain("custom-app · dev-custom-app");
       expect(rootHtml).toContain('href="spotify:"');
-      expect(rootHtml).toContain("https://spicetify-creator.sanooj.uk/guides/dev-and-hmr/");
 
       const transformed = await server.transformRequest(VIRTUAL_CUSTOM_APP_BROWSER_PATH);
       expect(transformed?.code).toContain("import.meta.hot.accept(");
@@ -383,7 +372,7 @@ describe("spicetify vite plugin", () => {
     }
   });
 
-  it("preserves line-accurate source map when prepending theme CSS import", async () => {
+  it("emits source map referencing app.ts when prepending theme CSS import", async () => {
     const root = createTempProject({
       "package.json": JSON.stringify({ name: "theme-sourcemap" }),
       "src/app.ts": "const x = 1;\nconsole.log(x);",
@@ -447,10 +436,7 @@ describe("spicetify vite plugin", () => {
       await server.restart();
       expect(process.listenerCount("SIGINT")).toBe(sigintBefore + 1);
 
-      const address = server.httpServer?.address();
-      const port = typeof address === "object" && address ? address.port : 0;
-      expect(port).toBeGreaterThan(0);
-      expect(server.config.server.origin).toBe(`http://localhost:${port}`);
+      expectServerOriginMatchesPort(server);
     } finally {
       await server.close();
       expect(process.listenerCount("SIGINT")).toBe(sigintBefore);

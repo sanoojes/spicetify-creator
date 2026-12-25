@@ -12,7 +12,7 @@
     { "file": "packages/spicemod-creator/src/metadata.ts", "exports": ["*"] },
     { "file": "packages/spicemod-creator/src/commands/create.ts", "exports": ["*"] },
   ],
-  "ignorePatterns": ["apps/docs/.astro/**", "tmp/**"],
+  "ignorePatterns": ["apps/docs/.astro/**"],
   "ignoreUnresolvedImports": [
     "#/css/app.module.css",
     "#/extension/app.css",

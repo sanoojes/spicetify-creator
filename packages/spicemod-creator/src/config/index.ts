@@ -121,8 +121,8 @@ function detectReact(
   pkg: PackageMeta,
   entry: string | { js: string; css: string } | { extension?: string; app: string },
 ): boolean {
-  const hasReactDep = Boolean(
-    pkg.dependencies?.react || pkg.devDependencies?.react || pkg.peerDependencies?.react,
+  const hasReactDep = [pkg.dependencies, pkg.devDependencies, pkg.peerDependencies].some((deps) =>
+    Boolean(deps?.react),
   );
   if (hasReactDep) return true;
 
@@ -131,11 +131,9 @@ function detectReact(
       ? [entry]
       : "js" in entry
         ? [entry.js]
-        : entry.extension
-          ? [entry.app, entry.extension]
-          : [entry.app];
+        : [entry.app, entry.extension].filter((p): p is string => Boolean(p));
 
-  return entryPaths.some((p) => p.endsWith(".tsx") || p.endsWith(".jsx"));
+  return entryPaths.some((p) => /\.[tj]sx$/.test(p));
 }
 
 export function getOutputFormatInfo(format: SpicetifyOutputFormat) {
@@ -170,10 +168,12 @@ function assignTypeSpecificOptions(
   candidate: Record<string, unknown>,
 ): void {
   if (type === "theme") {
-    candidate.schemes =
-      options.schemes && !isHttpUrl(options.schemes)
-        ? resolve(cwd, options.schemes)
-        : findFirstGlobMatch(THEME_SCHEMES_GLOBS, cwd);
+    if (options.schemes && isHttpUrl(options.schemes)) {
+      throw new Error('Theme "schemes" must be a local file path, not an HTTP URL.');
+    }
+    candidate.schemes = options.schemes
+      ? resolve(cwd, options.schemes)
+      : findFirstGlobMatch(THEME_SCHEMES_GLOBS, cwd);
     candidate.colorScheme = options.colorScheme;
     return;
   }

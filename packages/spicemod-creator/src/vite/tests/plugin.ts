@@ -879,4 +879,46 @@ describe("spicetify vite plugin", () => {
     expect(entryChunk?.code).toContain("https://esm.sh/mylib@1");
     expect(entryChunk?.code).toContain("https://esm.sh/custom@2");
   });
+
+  it("resolves relative custom-app entry and icon paths in virtual HMR host", async () => {
+    const root = createTempProject({
+      "package.json": JSON.stringify({ name: "rel-custom-app", type: "module" }),
+      "src/app.tsx": "export default function App() { return <div>ok</div>; }\n",
+      "src/icon.svg": "<svg></svg>",
+    });
+
+    const prevSkip = process.env.SPICETIFY_SKIP;
+    process.env.SPICETIFY_SKIP = "true";
+
+    const server = await createServer({
+      root,
+      configFile: false,
+      logLevel: "silent",
+      server: { port: 0, hmr: true },
+      plugins: [
+        spicetify({
+          type: "custom-app",
+          entry: { app: "src/app.tsx" },
+          icon: { default: "src/icon.svg" },
+        }),
+      ],
+    });
+
+    try {
+      await server.listen();
+      const base = server.resolvedUrls!.local[0]!.replace(/\/$/, "");
+      const res = await fetch(`${base}/@spicemod/custom-app.js`);
+      expect(res.status).toBe(200);
+      const code = await res.text();
+      expect(code).toContain("/src/app.tsx");
+      expect(code).not.toContain('from "src/app.tsx"');
+    } finally {
+      await server.close();
+      if (prevSkip === undefined) {
+        delete process.env.SPICETIFY_SKIP;
+      } else {
+        process.env.SPICETIFY_SKIP = prevSkip;
+      }
+    }
+  });
 });

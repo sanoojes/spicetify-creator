@@ -15,7 +15,6 @@ export type SpicetifyOutputFormat = (typeof outputFormats)[number];
 
 const ServerConfigSchema = v.object({
   port: v.optional(v.number()),
-  forwardConsole: v.optional(v.boolean()),
 });
 
 type SpicetifyServerConfig = v.InferOutput<typeof ServerConfigSchema>;

@@ -6,8 +6,11 @@ import { parse } from "ini";
 import * as v from "valibot";
 
 import { env } from "@/env";
+import { pc } from "@/utils/common";
+import { createLogger } from "@/utils/logger";
 import { type SpicetifyConfig, SpicetifyConfigSchema } from "@/utils/spicetify/schema";
 
+const spiceLogger = createLogger("spicetify");
 const validatedBins = new Set<string>();
 const cachedDataPaths = new Map<string, string>();
 const cachedConfigPaths = new Map<string, string>();
@@ -17,6 +20,7 @@ export function runSpice(args: string[]) {
     throw new Error("Spicetify operations are disabled in CI");
   }
   validateSpicetify(env.spicetifyBin);
+  spiceLogger.info(pc.dim(`→ ${env.spicetifyBin} ${args.join(" ")}`));
   return spawnSync(env.spicetifyBin, args, { encoding: "utf-8" });
 }
 
@@ -102,6 +106,7 @@ function validateSpicetify(bin: string) {
     return;
   }
   const args = ["--version"];
+  spiceLogger.info(pc.dim(`→ ${bin} ${args.join(" ")}`));
   const result = spawnSync(bin, args, { encoding: "utf-8" });
 
   if (result.error || result.status !== 0) {

@@ -521,12 +521,30 @@ async function runHmrApply(
   return { kind: payload.kind, id: payload.id, signature: payload.signature, cleanup };
 }
 
+let warnedDevToolsDisabled = false;
+
+function warnIfDevToolsDisabled(spiceConfig: Awaited<ReturnType<typeof getSpicetifyConfig>>) {
+  if (warnedDevToolsDisabled || spiceConfig.Setting.always_enable_devtools === "1") return;
+  warnedDevToolsDisabled = true;
+  logger.info(
+    pc.yellow(
+      [
+        "Tip: Spicetify DevTools is disabled (always_enable_devtools = 0).",
+        "Enable it to inspect errors and console logs:",
+        "  spicetify config always_enable_devtools 1",
+        "  spicetify apply",
+      ].join("\n"),
+    ),
+  );
+}
+
 function applyExtensionPayload(payload: ExtensionHmrPayload): Promise<HmrSession> {
   return runHmrApply(
     payload,
     "extension",
     async (markDirty) => {
-      await getSpicetifyConfig();
+      const spiceConfig = await getSpicetifyConfig();
+      warnIfDevToolsDisabled(spiceConfig);
       const destDir = getExtensionDir();
       markDirty();
       mkdirp(destDir);
@@ -545,6 +563,7 @@ function applyCustomAppPayload(payload: CustomAppHmrPayload): Promise<HmrSession
     "custom-app",
     async (markDirty) => {
       const spiceConfig = await getSpicetifyConfig();
+      warnIfDevToolsDisabled(spiceConfig);
       const customAppsDir = getCustomAppsDir();
       const destDir = resolve(customAppsDir, payload.id);
       const enabledApps = new Set(spiceConfig.AdditionalOptions.custom_apps);
@@ -589,6 +608,7 @@ function applyThemePayload(payload: ThemeHmrPayload): Promise<HmrSession> {
     "theme",
     async (markDirty) => {
       const spiceConfig = await getSpicetifyConfig();
+      warnIfDevToolsDisabled(spiceConfig);
       const themesDir = getThemesDir();
       const destDir = resolve(themesDir, payload.id);
 

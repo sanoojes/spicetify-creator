@@ -179,11 +179,34 @@ function assignTypeSpecificOptions(
   }
 
   if (type === "custom-app") {
-    candidate.icon = options.icon ?? {
-      default: resolveDefaultIcon(cwd),
-      active: resolveActiveIcon(cwd),
+    candidate.icon = options.icon
+      ? {
+          default: resolve(cwd, options.icon.default),
+          ...(options.icon.active ? { active: resolve(cwd, options.icon.active) } : {}),
+        }
+      : {
+          default: resolveDefaultIcon(cwd),
+          active: resolveActiveIcon(cwd),
+        };
+  }
+}
+
+function resolveEntryPaths(
+  cwd: string,
+  entry: SpicetifyPluginOptions["entry"],
+): SpicetifyPluginOptions["entry"] {
+  if (!entry) return undefined;
+  if (typeof entry === "string") return resolve(cwd, entry);
+  if ("js" in entry) {
+    return {
+      js: resolve(cwd, entry.js),
+      css: resolve(cwd, entry.css),
     };
   }
+  return {
+    app: resolve(cwd, entry.app),
+    ...(entry.extension ? { extension: resolve(cwd, entry.extension) } : {}),
+  };
 }
 
 export function resolveSpicetifyConfig(
@@ -195,7 +218,7 @@ export function resolveSpicetifyConfig(
   const pkg = getPackageMeta(cwd);
 
   const name = options.name || pkg.name || basename(cwd);
-  const entry = options.entry ?? resolveConfigEntries(type, cwd);
+  const entry = resolveEntryPaths(cwd, options.entry) ?? resolveConfigEntries(type, cwd);
   const react = options.react ?? detectReact(pkg, entry);
   const externals = resolveExternals(options.externals);
 

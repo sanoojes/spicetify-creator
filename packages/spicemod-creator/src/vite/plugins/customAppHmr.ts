@@ -1,4 +1,4 @@
-import { relative } from "node:path";
+import { relative, resolve } from "node:path";
 
 import { normalizePath, type Plugin } from "vite";
 
@@ -173,8 +173,9 @@ export function customAppHmrPlugin(
         const cfg = getConfig();
         if (cfg.type !== "custom-app") return null;
 
-        const entryPath = normalizePath(cfg.entry.app);
-        const displayEntryPath = normalizePath(relative(getRoot(), cfg.entry.app)) || entryPath;
+        const absEntryPath = resolve(getRoot(), cfg.entry.app);
+        const entryPath = normalizePath(absEntryPath);
+        const displayEntryPath = normalizePath(relative(getRoot(), absEntryPath)) || entryPath;
         return renderVirtualCustomAppModule(entryPath, displayEntryPath);
       },
     },

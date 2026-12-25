@@ -151,7 +151,6 @@ function createServeConfig(
       port: preferredPort,
       strictPort: userConfig.server?.strictPort ?? false,
       cors: userConfig.server?.cors ?? true,
-      forwardConsole: userConfig.server?.forwardConsole ?? cfg.serverConfig.forwardConsole ?? true,
     },
   };
 }

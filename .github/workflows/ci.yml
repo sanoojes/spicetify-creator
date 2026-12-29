@@ -22,15 +22,13 @@ jobs:
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     steps:
       - name: Check out repo
-        # TODO(pin-sha): pin actions/checkout@v7 to 40-char commit SHA
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
           persist-credentials: false
 
       - name: Set up Bun
-        # TODO(pin-sha): pin oven-sh/setup-bun@v2 to 40-char commit SHA
-        uses: oven-sh/setup-bun@v2
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: 1.4.5
 
@@ -43,6 +41,7 @@ jobs:
       - name: Typecheck
         run: bun run typecheck
 
+      # Uses `astro sync` because `@astrojs/check` / `@volar/kit` crashes on hoisted TypeScript 7.0.2 (revisit with TS 7.1+ / `@astrojs/ts-content-mapper`)
       - name: Docs check
         run: bun run --cwd apps/docs check
 
@@ -90,20 +89,17 @@ jobs:
             node: 22
     steps:
       - name: Check out repo
-        # TODO(pin-sha): pin actions/checkout@v7 to 40-char commit SHA
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
 
       - name: Set up Bun
-        # TODO(pin-sha): pin oven-sh/setup-bun@v2 to 40-char commit SHA
-        uses: oven-sh/setup-bun@v2
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: 1.4.5
 
       - name: Set up Node.js
-        # TODO(pin-sha): pin actions/setup-node@v4 to 40-char commit SHA
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: ${{ matrix.node }}
 

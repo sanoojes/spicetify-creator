@@ -525,6 +525,7 @@ run_audit() {
 
   VERSION_RAW="$("${RUNNER[@]}" --version 2>/dev/null || true)"
   VERSION="${VERSION_RAW#fallow }"
+  VERSION="${VERSION%%$'\n'*}"
   VERSION="${VERSION%% *}"
 
   MIN_VERSION="${FALLOW_GATE_MIN_VERSION-2.85.0}"

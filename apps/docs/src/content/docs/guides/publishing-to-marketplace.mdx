@@ -248,7 +248,7 @@ Scaffolded projects ignore `/dist` in `.gitignore` by default. Instead of commit
 
 3. Add `.github/workflows/pages.yml` using GitHub's official Pages actions (`actions/configure-pages@v5`, `actions/upload-pages-artifact@v3`, `actions/deploy-pages@v5`). Set `SPICE_SUBPATH` to `""` to publish at the site root, and pick the setup step for your package manager:
 
-   > **Security tip:** Pin every `uses:` action to a full 40-character commit SHA in production workflows (`# TODO(pin-sha)` markers below).
+   > **Security tip:** The examples below pin every `uses:` action to its full 40-character commit SHA (update them when bumping major versions).
 
 </Steps>
 
@@ -281,18 +281,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        # TODO(pin-sha): pin actions/checkout@v7 to a commit SHA
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
 
       - name: Setup Pages
-        # TODO(pin-sha): pin actions/configure-pages@v5 to a commit SHA
-        uses: actions/configure-pages@v5
+        uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5
 
       - name: Setup Bun
-        # TODO(pin-sha): pin oven-sh/setup-bun@v2 to a commit SHA
-        uses: oven-sh/setup-bun@v2
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
 
       - name: Install & Build
         run: |
@@ -306,8 +303,7 @@ jobs:
           cp -r dist/. "_site/${SPICE_SUBPATH}/"
 
       - name: Upload artifact
-        # TODO(pin-sha): pin actions/upload-pages-artifact@v3 to a commit SHA
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
         with:
           path: "_site"
 
@@ -320,8 +316,7 @@ jobs:
     steps:
       - name: Deploy to GitHub Pages
         id: deployment
-        # TODO(pin-sha): pin actions/deploy-pages@v5 to a commit SHA
-        uses: actions/deploy-pages@v5
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5
 ```
 
   </TabItem>
@@ -352,18 +347,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        # TODO(pin-sha): pin actions/checkout@v7 to a commit SHA
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
 
       - name: Setup Pages
-        # TODO(pin-sha): pin actions/configure-pages@v5 to a commit SHA
-        uses: actions/configure-pages@v5
+        uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5
 
       - name: Setup Node.js
-        # TODO(pin-sha): pin actions/setup-node@v7 to a commit SHA
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 24
           cache: npm
@@ -380,8 +372,7 @@ jobs:
           cp -r dist/. "_site/${SPICE_SUBPATH}/"
 
       - name: Upload artifact
-        # TODO(pin-sha): pin actions/upload-pages-artifact@v3 to a commit SHA
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
         with:
           path: "_site"
 
@@ -394,8 +385,7 @@ jobs:
     steps:
       - name: Deploy to GitHub Pages
         id: deployment
-        # TODO(pin-sha): pin actions/deploy-pages@v5 to a commit SHA
-        uses: actions/deploy-pages@v5
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5
 ```
 
   </TabItem>
@@ -426,19 +416,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        # TODO(pin-sha): pin actions/checkout@v7 to a commit SHA
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
 
       - name: Setup Pages
-        # TODO(pin-sha): pin actions/configure-pages@v5 to a commit SHA
-        uses: actions/configure-pages@v5
+        uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5
 
       # Setup pnpm, Node.js runtime, and run pnpm install automatically
       - name: Setup pnpm
-        # TODO(pin-sha): pin pnpm/setup@v3 to a commit SHA
-        uses: pnpm/setup@v3
+        uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3
         with:
           runtime: node@24
           cache: true
@@ -455,8 +442,7 @@ jobs:
           cp -r dist/. "_site/${SPICE_SUBPATH}/"
 
       - name: Upload artifact
-        # TODO(pin-sha): pin actions/upload-pages-artifact@v3 to a commit SHA
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
         with:
           path: "_site"
 
@@ -469,8 +455,7 @@ jobs:
     steps:
       - name: Deploy to GitHub Pages
         id: deployment
-        # TODO(pin-sha): pin actions/deploy-pages@v5 to a commit SHA
-        uses: actions/deploy-pages@v5
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5
 ```
 
   </TabItem>

@@ -144,7 +144,10 @@ describe("spicetify vite plugin", () => {
       },
       { type: "theme" },
     );
-    expect(themeEsm.output.map((item) => item.fileName).sort()).toEqual(["theme.mjs", "user.css"]);
+    expect(themeEsm.output.map((item) => item.fileName).toSorted()).toEqual([
+      "theme.mjs",
+      "user.css",
+    ]);
 
     const appEsm = await buildTestProject(
       {
@@ -175,7 +178,7 @@ describe("spicetify vite plugin", () => {
         item.type === "asset" && item.fileName === "manifest.json",
     );
     const manifestEsm = JSON.parse(String(manifestEsmAsset?.source));
-    expect(appEsm.output.map((item) => item.fileName).sort()).toEqual([
+    expect(appEsm.output.map((item) => item.fileName).toSorted()).toEqual([
       "extension.mjs",
       "index.js",
       "manifest.json",
@@ -217,7 +220,7 @@ describe("spicetify vite plugin", () => {
         )?.source,
       ),
     );
-    expect(appNoExt.output.map((item) => item.fileName).sort()).toEqual([
+    expect(appNoExt.output.map((item) => item.fileName).toSorted()).toEqual([
       "index.js",
       "manifest.json",
     ]);
@@ -240,7 +243,7 @@ describe("spicetify vite plugin", () => {
         item.type === "asset" && item.fileName === "manifest.json",
     );
     const manifestCjs = JSON.parse(String(manifestCjsAsset?.source));
-    expect(appCjs.output.map((item) => item.fileName).sort()).toEqual([
+    expect(appCjs.output.map((item) => item.fileName).toSorted()).toEqual([
       "extension.js",
       "index.js",
       "manifest.json",

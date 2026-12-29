@@ -4,6 +4,7 @@ import type { ExternalEsConfig } from "vite-plugin-external";
 import { CUSTOM_APP_NAME_LOCALES } from "@/constants";
 import { MarketplaceOptionsSchema, type MarketplacePluginOptions } from "@/marketplace/schema";
 import { urlSlugify, varSlugify } from "@/utils/common";
+import { hasControlChar } from "@/utils/path";
 
 export type SpicetifyExternalValue = string | ExternalEsConfig;
 export type SpicetifyExternals = Record<string, SpicetifyExternalValue>;
@@ -13,9 +14,6 @@ export type SpicetifyType = (typeof spicetifyTypes)[number];
 
 const outputFormats = ["esm", "cjs"] as const;
 export type SpicetifyOutputFormat = (typeof outputFormats)[number];
-
-// eslint-disable-next-line no-control-regex
-const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/;
 
 const ServerConfigSchema = v.object({
   port: v.optional(
@@ -44,7 +42,7 @@ const SlugifiableNameSchema = v.pipe(
 const ColorSchemeSchema = v.pipe(
   NonEmptyStringSchema,
   v.check(
-    (val) => !val.startsWith("-") && !CONTROL_CHAR_RE.test(val),
+    (val) => !val.startsWith("-") && !hasControlChar(val),
     'colorScheme must not start with "-" or contain control characters.',
   ),
 );

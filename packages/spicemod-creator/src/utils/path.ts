@@ -3,8 +3,13 @@ import { basename, dirname, isAbsolute, relative, resolve } from "node:path";
 export const HMR_LOADER_MARKER = "// @sc-hmr-loader";
 export const HMR_TOKEN_PLACEHOLDER = "__SC_HMR_TOKEN__";
 
-// eslint-disable-next-line no-control-regex
-const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/;
+export function hasControlChar(value: string): boolean {
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+}
 
 /**
  * Converts Windows backslash separators to POSIX forward slashes.
@@ -38,7 +43,7 @@ export function assertSafeChildDir(parentDir: string, slug: string): string {
   if (slug.includes("/") || slug.includes("\\")) {
     throw new Error(`Invalid directory name "${slug}": path separators are not allowed.`);
   }
-  if (CONTROL_CHAR_RE.test(slug)) {
+  if (hasControlChar(slug)) {
     throw new Error(`Invalid directory name "${slug}": control characters are not allowed.`);
   }
 
@@ -60,7 +65,7 @@ export function validateColorScheme(scheme: string): string {
   if (scheme.startsWith("-")) {
     throw new Error(`Invalid color_scheme "${scheme}": must not start with "-".`);
   }
-  if (CONTROL_CHAR_RE.test(scheme)) {
+  if (hasControlChar(scheme)) {
     throw new Error(`Invalid color_scheme "${scheme}": control characters are not allowed.`);
   }
   return scheme;

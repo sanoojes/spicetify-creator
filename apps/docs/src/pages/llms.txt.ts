@@ -50,7 +50,7 @@ function compareByOrder(a: DocEntry, b: DocEntry, order?: string[]): number {
 }
 
 function sortEntries(entries: DocEntry[], order?: string[]): DocEntry[] {
-  return [...entries].sort((a, b) => compareByOrder(a, b, order));
+  return entries.toSorted((a, b) => compareByOrder(a, b, order));
 }
 
 function formatEntry(entry: DocEntry, site: string): string {

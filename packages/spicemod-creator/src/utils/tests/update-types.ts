@@ -26,6 +26,9 @@ vi.mock("@clack/prompts", () => ({
 
 import { updateTypes } from "@/utils/update-types";
 
+const makeUnrelatedResponse = () =>
+  new Response("declare const unrelated: string;", { status: 200 });
+
 const tempDirs: string[] = [];
 
 afterEach(() => {
@@ -128,11 +131,9 @@ describe("updateTypes", () => {
   it("fails instead of writing unpatched types when no React replacements match", async () => {
     const dir = mkdtempSync(join(tmpdir(), "sc-types-nomatch-"));
     tempDirs.push(dir);
-    const makeUnrelated = () => new Response("declare const unrelated: string;", { status: 200 });
-
     vi.spyOn(globalThis, "fetch")
-      .mockResolvedValueOnce(makeUnrelated())
-      .mockResolvedValueOnce(makeUnrelated());
+      .mockResolvedValueOnce(makeUnrelatedResponse())
+      .mockResolvedValueOnce(makeUnrelatedResponse());
 
     const errors = await updateTypes(false, dir);
     expect(errors).toHaveLength(1);

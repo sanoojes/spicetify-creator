@@ -130,23 +130,23 @@ async function buildPreviewProject(
   return resolveFallbackPreviewProject(root, options.outDir);
 }
 
+function logMessage(message: string): void {
+  if (!env.quiet) console.log(message);
+}
+
 async function clearPreview(
   root: string,
   options: PreviewOptions,
   mode: string,
   logger: ReturnType<typeof createLogger>,
 ): Promise<void> {
-  const log = (message: string) => {
-    if (!env.quiet) console.log(message);
-  };
-
   let entries: ReturnType<typeof findActivePreviewEntries>;
   let clearedMessage: string;
 
   if (options.all) {
     entries = findActivePreviewEntries();
     if (entries.length === 0) {
-      log(pc.blue("No active previews found to remove."));
+      logMessage(pc.blue("No active previews found to remove."));
       return;
     }
     const names = entries.map((e) => e.id).join(", ");
@@ -159,7 +159,7 @@ async function clearPreview(
     const target = findProjectPreviewTarget(spicetifyConfig);
     if (!target) {
       const { identifier } = resolveSpicetifyIdentifier(spicetifyConfig);
-      log(pc.blue(`No active preview found for ${spicetifyConfig.type} "${identifier}".`));
+      logMessage(pc.blue(`No active preview found for ${spicetifyConfig.type} "${identifier}".`));
       return;
     }
     entries = [target];
@@ -176,7 +176,7 @@ async function clearPreview(
     deletePreviewBackup(entry.kind, entry.id);
   }
 
-  log(pc.green(clearedMessage));
+  logMessage(pc.green(clearedMessage));
 }
 
 async function applyPreviewWithRollback(params: {

@@ -212,6 +212,10 @@ function createThemeTestFixture(
   };
 }
 
+function getApplyCallCount(): number {
+  return spiceState.runCalls.filter((args) => args[0] === "apply").length;
+}
+
 async function assertHmrRestartLifecycle(params: {
   projectRoot: string;
   config: ResolvedSpicetifyConfig;
@@ -232,8 +236,6 @@ async function assertHmrRestartLifecycle(params: {
     onSwitched,
     onFlushed,
   } = params;
-  const applyCount = () => spiceState.runCalls.filter((args) => args[0] === "apply").length;
-
   const session1 = await reconcileHmrInjection(
     "http://localhost:54321",
     config,
@@ -242,7 +244,7 @@ async function assertHmrRestartLifecycle(params: {
   );
   if (expectedKind) expect(session1.kind).toBe(expectedKind);
   expect(session1.id).toBe(initialId);
-  expect(applyCount()).toBe(1);
+  expect(getApplyCallCount()).toBe(1);
 
   // Unchanged config restart: defer old session, reconcile new server -> zero extra spicetify apply
   deferHmrRestart(projectRoot, session1);
@@ -253,7 +255,7 @@ async function assertHmrRestartLifecycle(params: {
     projectRoot,
   );
   expect(session2).toBe(session1);
-  expect(applyCount()).toBe(1);
+  expect(getApplyCallCount()).toBe(1);
 
   // Restart with changed port/id: cleans old id without extra apply, injects new id with one apply
   deferHmrRestart(projectRoot, session2);
@@ -267,7 +269,7 @@ async function assertHmrRestartLifecycle(params: {
   expect(existsSync(join(baseDir, initialId))).toBe(false);
   expect(existsSync(join(baseDir, switchedId))).toBe(true);
   onSwitched?.();
-  expect(applyCount()).toBe(2);
+  expect(getApplyCallCount()).toBe(2);
 
   // Deferred session flushed on failed restart / server close
   deferHmrRestart(projectRoot, session3);
@@ -318,9 +320,9 @@ describe("utils/hmr", () => {
     writeFileSync(join(extDir, "unrelated.js"), "");
 
     expect(
-      findHmrExtensions(new Set(["sc-my-ext.js", "sc-user-custom.js"]), "my-ext").sort(),
+      findHmrExtensions(new Set(["sc-my-ext.js", "sc-user-custom.js"]), "my-ext").toSorted(),
     ).toEqual(["sc-my-ext-54322.js", "sc-my-ext.js"]);
-    expect(findHmrExtensions(new Set(["sc-user-custom.js"]), undefined).sort()).toEqual([
+    expect(findHmrExtensions(new Set(["sc-user-custom.js"]), undefined).toSorted()).toEqual([
       "sc-my-ext-54322.js",
       "sc-my-ext.js",
       "sc-other.js",
@@ -338,8 +340,8 @@ describe("utils/hmr", () => {
     writeFileSync(join(appsDir, "my-app-54322", HMR_MARKER_FILE), "1");
     writeFileSync(join(appsDir, "other-app", HMR_MARKER_FILE), "1");
 
-    expect(findMarkedHmrCustomApps("my-app").sort()).toEqual(["my-app", "my-app-54322"]);
-    expect(findMarkedHmrCustomApps().sort()).toEqual(["my-app", "my-app-54322", "other-app"]);
+    expect(findMarkedHmrCustomApps("my-app").toSorted()).toEqual(["my-app", "my-app-54322"]);
+    expect(findMarkedHmrCustomApps().toSorted()).toEqual(["my-app", "my-app-54322", "other-app"]);
   });
 
   it("writes thin custom-app loader without globals and cleans up fresh installs", async () => {

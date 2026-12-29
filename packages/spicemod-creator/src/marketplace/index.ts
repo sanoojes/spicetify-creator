@@ -917,7 +917,7 @@ export function collectWorkspaceManifestFragments(
     ignore: ["**/node_modules/**"],
   })
     .filter((file) => isPathInsideDir(repoRoot, file))
-    .sort();
+    .toSorted();
 
   if (fragmentFiles.length === 0) {
     return {

@@ -18,7 +18,7 @@ import { resolveManifestProjectConfig, runManifestAction } from "@/commands/mani
 afterEach(() => {
   vi.restoreAllMocks();
   vi.clearAllMocks();
-  process.exitCode = undefined;
+  process.exitCode = 0;
 });
 
 describe("commands/manifest", () => {
@@ -66,14 +66,14 @@ describe("commands/manifest", () => {
       expect.stringContaining("--check cannot be combined with --collect"),
     );
 
-    process.exitCode = undefined;
+    process.exitCode = 0;
     await runManifestAction({ check: true, dryRun: true });
     expect(process.exitCode).toBe(1);
     expect(errSpy).toHaveBeenLastCalledWith(
       expect.stringContaining("--check cannot be combined with --dry-run"),
     );
 
-    process.exitCode = undefined;
+    process.exitCode = 0;
     await runManifestAction({ check: true, collect: true, dryRun: true, merge: true });
     expect(process.exitCode).toBe(1);
     expect(errSpy).toHaveBeenLastCalledWith(

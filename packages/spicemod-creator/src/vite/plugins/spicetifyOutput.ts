@@ -106,6 +106,7 @@ function readIconFile(iconPath: string, label: string): string {
   } catch (err) {
     throw new Error(
       `Failed to read ${label} icon at "${iconPath}": ${err instanceof Error ? err.message : String(err)}`,
+      { cause: err },
     );
   }
 }
@@ -267,6 +268,32 @@ export function spicetifyOutputPlugin({
     }
   };
 
+  const isWriteDisabled = (copy: boolean, apply: boolean): boolean =>
+    env.skipSpicetify || isSpicetifySideEffectsDisabled() || spicetifyMissing || (!copy && !apply);
+
+  const copyBundleIfEnabled = async (
+    bundle: Rolldown.OutputBundle,
+    config: ResolvedSpicetifyConfig,
+    identifier: string,
+    copy: boolean,
+  ): Promise<boolean> => {
+    if (!copy) return true;
+    const destDir = ensureCopyDestDir(config, identifier);
+    return Boolean(destDir && (await copyBundleFiles(bundle, destDir, logger)));
+  };
+
+  const applyBundleIfNeeded = async (
+    config: ResolvedSpicetifyConfig,
+    identifier: string,
+    watchMode: boolean,
+  ): Promise<void> => {
+    if (!(await ensureApplyConfigured(config, identifier, watchMode))) return;
+    if (watchMode && hasAppliedOnce) return;
+    if (applySpicetifyChanges(logger, config.verbose)) {
+      hasAppliedOnce = true;
+    }
+  };
+
   return {
     name: "spicetify:output",
     apply: "build",
@@ -306,19 +333,10 @@ export function spicetifyOutputPlugin({
 
     async writeBundle(_, bundle) {
       const { config, copy, apply, identifier } = resolveBehavior();
-      const disabled = env.skipSpicetify || isSpicetifySideEffectsDisabled() || spicetifyMissing;
-      if (disabled || (!copy && !apply)) return;
-
-      if (copy) {
-        const destDir = ensureCopyDestDir(config, identifier);
-        if (!destDir || !(await copyBundleFiles(bundle, destDir, logger))) return;
-      }
-
-      if (!apply) return;
-      if (!(await ensureApplyConfigured(config, identifier, this.meta.watchMode))) return;
-      if (this.meta.watchMode && hasAppliedOnce) return;
-      if (applySpicetifyChanges(logger, config.verbose)) {
-        hasAppliedOnce = true;
+      if (isWriteDisabled(copy, apply)) return;
+      if (!(await copyBundleIfEnabled(bundle, config, identifier, copy))) return;
+      if (apply) {
+        await applyBundleIfNeeded(config, identifier, this.meta.watchMode);
       }
     },
 

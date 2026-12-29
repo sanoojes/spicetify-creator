@@ -105,14 +105,14 @@ function removeCollectedArtifacts(
   }
 }
 
+function logMessage(message: string): void {
+  if (!env.quiet) console.log(message);
+}
+
 export async function runCleanSpicetify(opts: CleanSpicetifyOptions = {}): Promise<void> {
   if (env.skipSpicetify) {
     throw new Error("Spicetify cleanup is disabled because SPICETIFY_SKIP or CI is set.");
   }
-
-  const log = (message: string) => {
-    if (!env.quiet) console.log(message);
-  };
 
   const [
     { getSpicetifyConfig, runSpice },
@@ -141,11 +141,11 @@ export async function runCleanSpicetify(opts: CleanSpicetifyOptions = {}): Promi
 
   const allNames = [...artifacts.extensions, ...artifacts.customApps, ...artifacts.themes];
   if (allNames.length === 0) {
-    log(pc.blue(`No marked HMR artifacts (${HMR_LOADER_MARKER}) found to clean.`));
+    logMessage(pc.blue(`No marked HMR artifacts (${HMR_LOADER_MARKER}) found to clean.`));
     return;
   }
 
-  log(pc.yellow(`Removing: ${allNames.join(", ")}...`));
+  logMessage(pc.yellow(`Removing: ${allNames.join(", ")}...`));
   removeCollectedArtifacts(artifacts, configuredExtensions, configuredCustomApps, {
     cleanupHmrExtension,
     cleanupHmrCustomApp,
@@ -163,7 +163,7 @@ export async function runCleanSpicetify(opts: CleanSpicetifyOptions = {}): Promi
     throw new Error(`"${env.spicetifyBin} apply" failed: ${reason}`);
   }
 
-  log(pc.green(`${CHECK} Cleanup successful.`));
+  logMessage(pc.green(`${CHECK} Cleanup successful.`));
 }
 
 export const cleanSpicetify = new Command("clean-spicetify")

@@ -425,12 +425,15 @@ async function buildCustomAppExtraEntry(
 
 function hasCustomFooter(
   output: NonNullable<NonNullable<UserConfig["build"]>["rolldownOptions"]>["output"],
+  expectedFooter: string,
 ): boolean {
   if (!output) return false;
   if (Array.isArray(output)) {
-    return output.some((entry) => Boolean(entry && "footer" in entry && entry.footer));
+    return output.some((entry) =>
+      Boolean(entry && "footer" in entry && entry.footer && entry.footer !== expectedFooter),
+    );
   }
-  return Boolean("footer" in output && output.footer);
+  return Boolean("footer" in output && output.footer && output.footer !== expectedFooter);
 }
 
 function extractRequestToken(req: {
@@ -582,7 +585,10 @@ export function spicetify(options: SpicetifyPluginOptions = {}): PluginOption[] 
       if (
         !isServe &&
         cfg.type === "custom-app" &&
-        hasCustomFooter(resolved.build.rolldownOptions?.output)
+        hasCustomFooter(
+          resolved.build.rolldownOptions?.output,
+          createCustomAppRenderFooter(varSlugify(getEnName(cfg.name))),
+        )
       ) {
         resolved.logger.warn(
           "[vite:spicetify] Custom build.rolldownOptions.output.footer overrides the generated Spicetify custom-app render() footer and may prevent Spotify from rendering your app.",

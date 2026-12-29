@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const createProjectMock = vi.hoisted(() => vi.fn().mockResolvedValue(true));
 
@@ -18,10 +18,14 @@ vi.mock("@clack/prompts", () => ({
 
 import { create } from "@/commands/create";
 
+beforeEach(() => {
+  process.exitCode = 0;
+});
+
 afterEach(() => {
   vi.clearAllMocks();
   vi.restoreAllMocks();
-  process.exitCode = undefined;
+  process.exitCode = 0;
 });
 
 describe("commands/create --no-input", () => {
@@ -59,7 +63,7 @@ describe("commands/create --no-input", () => {
       { from: "user" },
     );
 
-    expect(process.exitCode).toBeUndefined();
+    expect(process.exitCode).toBe(0);
     expect(createProjectMock).toHaveBeenCalledTimes(1);
   });
 });

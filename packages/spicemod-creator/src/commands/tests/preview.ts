@@ -27,6 +27,14 @@ vi.mock("@/env", () => ({
   },
 }));
 
+function updateList(list: string[], entry: string): string[] {
+  if (entry.endsWith("-")) {
+    const target = entry.slice(0, -1);
+    return list.filter((item) => item !== target);
+  }
+  return list.includes(entry) ? list : [...list, entry];
+}
+
 vi.mock("@/utils/spicetify", () => {
   const listFields = {
     extensions: "extensions",
@@ -38,14 +46,6 @@ vi.mock("@/utils/spicetify", () => {
     inject_theme_js: "injectThemeJs",
     inject_css: "injectCss",
   } as const;
-
-  const updateList = (list: string[], entry: string): string[] => {
-    if (entry.endsWith("-")) {
-      const target = entry.slice(0, -1);
-      return list.filter((item) => item !== target);
-    }
-    return list.includes(entry) ? list : [...list, entry];
-  };
 
   return {
     getExtensionDir: () => join(state.userdataDir, "Extensions"),
@@ -169,18 +169,21 @@ export default { plugins: [spicetify({ type: "extension", copy: false, apply: fa
     );
     writeFileSync(join(projectRoot, "dist/demo-ext.mjs"), "// built preview bundle v1");
 
-    // Simulate stale HMR helper left in Spicetify Extensions
+    // Simulate stale HMR helper (marked) and unrelated user sc-* extension (unmarked)
     const staleHmrPath = join(userdata, "Extensions", "sc-demo-ext.js");
+    const unmarkedUserPath = join(userdata, "Extensions", "sc-user.js");
     writeFileSync(staleHmrPath, `${HMR_LOADER_MARKER}\n// stale hmr`);
-    state.extensions = ["sc-demo-ext.js"];
+    writeFileSync(unmarkedUserPath, "// user extension");
+    state.extensions = ["sc-demo-ext.js", "sc-user.js"];
 
     await previewProject({ root: projectRoot });
 
     expect(existsSync(staleHmrPath)).toBe(false);
+    expect(existsSync(unmarkedUserPath)).toBe(true);
     expect(readFileSync(join(userdata, "Extensions", "demo-ext.mjs"), "utf8")).toBe(
       "// built preview bundle v1",
     );
-    expect(state.extensions).toEqual(["demo-ext.mjs"]);
+    expect(state.extensions).toEqual(["sc-user.js", "demo-ext.mjs"]);
     expect(state.applyCount).toBe(1);
 
     // Re-running preview updates bundle without overwriting pre-preview backup
@@ -194,7 +197,7 @@ export default { plugins: [spicetify({ type: "extension", copy: false, apply: fa
     // Clear removes fresh preview extension & disables config
     await previewProject({ root: projectRoot, clear: true });
     expect(existsSync(join(userdata, "Extensions", "demo-ext.mjs"))).toBe(false);
-    expect(state.extensions).toEqual([]);
+    expect(state.extensions).toEqual(["sc-user.js"]);
     expect(state.applyCount).toBe(3);
 
     // Repeating --clear / --remove is a safe no-op

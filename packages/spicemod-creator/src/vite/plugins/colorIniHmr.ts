@@ -117,6 +117,14 @@ function isMatchingColorIniPath(
   return SCHEME_INI_REL_RE.test(rel);
 }
 
+async function triggerVirtualReload(server: ViteDevServer): Promise<void> {
+  const clientEnv = server.environments.client;
+  const mod = clientEnv.moduleGraph.getModuleById(RESOLVED_VIRTUAL_COLOR_INI_ID);
+  if (!mod) return;
+  clientEnv.moduleGraph.invalidateModule(mod);
+  await clientEnv.reloadModule(mod);
+}
+
 /**
  * Vite dev-only plugin that resolves `virtual:spicemod-color-ini` and hot-reloads
  * Spicetify theme `color.ini` files without requiring `spicetify apply`.
@@ -143,12 +151,10 @@ export function colorIniHmrPlugin(
     return findFirstGlobMatch(THEME_SCHEMES_GLOBS, root) ?? null;
   };
 
-  const triggerVirtualReload = async (server: ViteDevServer) => {
-    const clientEnv = server.environments.client;
-    const mod = clientEnv.moduleGraph.getModuleById(RESOLVED_VIRTUAL_COLOR_INI_ID);
-    if (!mod) return;
-    clientEnv.moduleGraph.invalidateModule(mod);
-    await clientEnv.reloadModule(mod);
+  const setSelectedScheme = (data: unknown) => {
+    if (data && typeof data === "object" && "scheme" in data && typeof data.scheme === "string") {
+      serverSelectedScheme = data.scheme;
+    }
   };
 
   const cleanupWatcher = () => {
@@ -173,17 +179,7 @@ export function colorIniHmrPlugin(
       watchedSchemesPath = undefined;
 
       const clientHot = server.environments.client.hot;
-      const onSchemeSelect = (data: unknown) => {
-        if (
-          data &&
-          typeof data === "object" &&
-          "scheme" in data &&
-          typeof data.scheme === "string"
-        ) {
-          serverSelectedScheme = data.scheme;
-        }
-      };
-      clientHot.on("spicemod:color-scheme-select", onSchemeSelect);
+      clientHot.on("spicemod:color-scheme-select", setSelectedScheme);
 
       const handleAddOrUnlink = (event: "add" | "unlink") => (changedPath: string) => {
         const cfg = getConfig();
@@ -223,7 +219,7 @@ export function colorIniHmrPlugin(
         const maybeOff = (
           clientHot as { off?: (event: string, listener: (data: unknown) => void) => void }
         ).off;
-        maybeOff?.call(clientHot, "spicemod:color-scheme-select", onSchemeSelect);
+        maybeOff?.call(clientHot, "spicemod:color-scheme-select", setSelectedScheme);
       };
       server.httpServer?.once("close", cleanupWatcher);
     },

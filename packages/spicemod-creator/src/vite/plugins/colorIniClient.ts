@@ -113,35 +113,46 @@ const showErrorBanner = (state) => {
 
   const root =
     host.shadowRoot || (typeof host.attachShadow === "function" ? host.attachShadow({ mode: "open" }) : host);
+  while (root.firstChild) {
+    root.removeChild(root.firstChild);
+  }
 
-  const lines = state.errors
-    .map((err) => "<li>" + escapeHtml(err.formatted || err.message) + "</li>")
-    .join("");
+  const card = document.createElement("div");
+  card.style.cssText =
+    "background:#1b1114;color:#ffd6dc;border:1px solid #e2495a;border-radius:10px;padding:12px 14px;box-shadow:0 10px 30px rgba(0,0,0,0.45);font-size:12px;line-height:1.45;";
 
-  root.innerHTML =
-    '<div style="background:#1b1114;color:#ffd6dc;border:1px solid #e2495a;border-radius:10px;padding:12px 14px;box-shadow:0 10px 30px rgba(0,0,0,0.45);font-size:12px;line-height:1.45;">' +
-    '<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:6px;">' +
-    '<strong style="color:#ff7b89;">[SC] color.ini syntax error' +
-    (state.filePath ? " (" + escapeHtml(state.filePath) + ")" : "") +
-    "</strong>" +
-    '<button type="button" data-sc-dismiss="1" style="background:transparent;color:#ffd6dc;border:1px solid rgba(255,214,220,0.35);border-radius:4px;padding:2px 8px;cursor:pointer;font-size:11px;">Dismiss</button>' +
-    "</div>" +
-    '<ul style="margin:0;padding-left:16px;max-height:180px;overflow:auto;">' +
-    lines +
-    "</ul>" +
-    "</div>";
+  const header = document.createElement("div");
+  header.style.cssText =
+    "display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:6px;";
 
-  const btn = root.querySelector?.('[data-sc-dismiss="1"]');
-  btn?.addEventListener("click", clearErrorBanner, { once: true });
+  const title = document.createElement("strong");
+  title.style.color = "#ff7b89";
+  title.textContent =
+    "[SC] color.ini syntax error" + (state.filePath ? " (" + state.filePath + ")" : "");
+
+  const dismissBtn = document.createElement("button");
+  dismissBtn.type = "button";
+  dismissBtn.setAttribute("data-sc-dismiss", "1");
+  dismissBtn.style.cssText =
+    "background:transparent;color:#ffd6dc;border:1px solid rgba(255,214,220,0.35);border-radius:4px;padding:2px 8px;cursor:pointer;font-size:11px;";
+  dismissBtn.textContent = "Dismiss";
+  dismissBtn.addEventListener("click", clearErrorBanner, { once: true });
+
+  header.appendChild(title);
+  header.appendChild(dismissBtn);
+
+  const list = document.createElement("ul");
+  list.style.cssText = "margin:0;padding-left:16px;max-height:180px;overflow:auto;";
+  for (const err of state.errors) {
+    const item = document.createElement("li");
+    item.textContent = err.formatted || err.message;
+    list.appendChild(item);
+  }
+
+  card.appendChild(header);
+  card.appendChild(list);
+  root.appendChild(card);
 };
-
-function escapeHtml(value) {
-  return String(value)
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;");
-}
 
 const pickActiveScheme = (state) => {
   const names = Object.keys(state.schemes);
@@ -244,6 +255,12 @@ const applyScheme = (state, schemeName, opts = {}) => {
   return true;
 };
 
+const clearSchemeSetter = () => {
+  if ("__SC_SET_COLOR_SCHEME__" in window) {
+    delete window.__SC_SET_COLOR_SCHEME__;
+  }
+};
+
 const applyState = (state, isHmrUpdate) => {
   hotData.latestState = state;
 
@@ -255,6 +272,7 @@ const applyState = (state, isHmrUpdate) => {
     clearErrorBanner();
     clearMenu();
     removeStyleElement();
+    clearSchemeSetter();
     hotData.lastErrorSig = undefined;
     return;
   }
@@ -289,6 +307,7 @@ const applyState = (state, isHmrUpdate) => {
   if (!chosen) {
     removeStyleElement();
     clearMenu();
+    clearSchemeSetter();
     return;
   }
 
@@ -329,9 +348,7 @@ if (hot) {
     clearErrorBanner();
     clearMenu();
     removeStyleElement();
-    if ("__SC_SET_COLOR_SCHEME__" in window) {
-      delete window.__SC_SET_COLOR_SCHEME__;
-    }
+    clearSchemeSetter();
   });
 }
 `;

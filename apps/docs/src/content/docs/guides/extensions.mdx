@@ -47,12 +47,13 @@ When `copy: true` (default), `vite build` copies outputs into `<spicetify-data>/
 
 Default `SPICETIFY_EXTERNALS` mappings injected in `vite dev` and `vite build`:
 
-| Package             | Global                     |
-| ------------------- | -------------------------- |
-| `react`             | `Spicetify.React`          |
-| `react-dom`         | `Spicetify.ReactDOM`       |
-| `react-dom/client`  | `Spicetify.ReactDOM`       |
-| `react-dom/server`  | `Spicetify.ReactDOMServer` |
-| `react/jsx-runtime` | `Spicetify.ReactJSX`       |
+| Package                 | Global                     |
+| ----------------------- | -------------------------- |
+| `react`                 | `Spicetify.React`          |
+| `react-dom`             | `Spicetify.ReactDOM`       |
+| `react-dom/client`      | `Spicetify.ReactDOM`       |
+| `react-dom/server`      | `Spicetify.ReactDOMServer` |
+| `react/jsx-runtime`     | `Spicetify.ReactJSX`       |
+| `react/jsx-dev-runtime` | `Spicetify.ReactJSX`       |
 
 Extend or override these mappings via `externals` in `spicetify()` (see [Vite Plugin API](/reference/vite-plugin/)).

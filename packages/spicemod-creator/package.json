@@ -1,11 +1,18 @@
 {
   "name": "@spicemod/creator",
   "version": "1.0.0-beta.3",
-  "description": "Easily make Spicetify extensions and themes",
+  "description": "CLI and Vite 8 plugin for building Spicetify extensions, themes, and custom apps",
   "keywords": [
     "cli",
-    "spicetify"
+    "marketplace",
+    "spicetify",
+    "spicetify-creator",
+    "spicetify-custom-app",
+    "spicetify-extension",
+    "spicetify-theme",
+    "vite-plugin"
   ],
+  "homepage": "https://spicetify-creator.sanooj.uk/",
   "bugs": {
     "url": "https://github.com/sanoojes/spicetify-creator/issues"
   },
@@ -24,9 +31,17 @@
     "dist"
   ],
   "type": "module",
+  "sideEffects": false,
+  "types": "./dist/index.d.mts",
   "exports": {
-    ".": "./dist/index.mjs",
-    "./vite": "./dist/vite.mjs",
+    ".": {
+      "types": "./dist/index.d.mts",
+      "default": "./dist/index.mjs"
+    },
+    "./vite": {
+      "types": "./dist/vite.d.mts",
+      "default": "./dist/vite.mjs"
+    },
     "./bin": "./dist/bin.mjs",
     "./package.json": "./package.json"
   },
@@ -47,22 +62,33 @@
   "dependencies": {
     "@clack/prompts": "^1.9.0",
     "commander": "^15.1.0",
-    "dotenv": "^18.0.10",
     "ini": "^7.0.0",
     "picocolors": "^1.1.1",
-    "sass-embedded": "^1.109.0",
     "tinyglobby": "^0.2.17",
     "valibot": "^1.6.0",
-    "vite": "8.4.2",
     "vite-plugin-external": "^8.1.0"
   },
   "devDependencies": {
     "@types/ini": "^4.1.1",
     "@types/node": "^26.6.11",
     "jiti": "^2.7.0",
+    "sass-embedded": "^1.109.0",
     "tsdown": "^0.23.9",
     "typescript": "^7.0.2",
+    "vite": "8.4.2",
     "vitest": "^5.1.2"
+  },
+  "peerDependencies": {
+    "sass-embedded": "^1.109.0",
+    "vite": "^8.0.0"
+  },
+  "peerDependenciesMeta": {
+    "sass-embedded": {
+      "optional": true
+    },
+    "vite": {
+      "optional": true
+    }
   },
   "engines": {
     "node": "^20.19.0 || >=22.12.0"

@@ -1,8 +1,8 @@
 .hero {
-  margin-top: calc(var(--spacing) * 16);
+  margin-top: 4rem;
 }
 
 .sl-markdown-content {
-  margin-inline: calc(var(--spacing) * 4);
-  margin-top: calc(var(--spacing) * 16);
+  margin-inline: 1rem;
+  margin-top: 4rem;
 }

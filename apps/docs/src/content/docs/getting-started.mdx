@@ -16,6 +16,8 @@ import {
 
 - [Spicetify CLI v2](https://spicetify.app/docs/getting-started)
 - Node.js 20.19+ / 22.12+ or Bun 1.3+
+- Vite `^8.0.0` (peer dependency; scaffolded automatically)
+- Optional: `sass-embedded` (peer dependency, only required when importing `.scss` or `.sass` files)
 
 ## Quick Start
 
@@ -86,6 +88,13 @@ bunx @spicemod/creator create my-extension -y -t extension --language ts --frame
 
   </TabItem>
 </Tabs>
+
+<Aside type="note" title="Non-empty directories & pnpm approvals">
+  In non-interactive mode (`-y` / `--no-input`), `sc create` refuses to overwrite a non-empty
+  directory unless `--force` is passed. When using `pnpm`, pnpm v10+ may write a
+  `pnpm-workspace.yaml` with `allowBuilds` (e.g., `@parcel/watcher`) after prompting for build
+  scripts.
+</Aside>
 
 <Aside type="note" title="Failed type download during create">
   Scaffolding fetches Spicetify type definitions from GitHub into `src/types/spicetify.d.ts`. If you

@@ -33,4 +33,6 @@ export function initOnboarding(projectName) {
   overlay.querySelector("[data-dismiss]")?.addEventListener("click", dismiss);
 
   document.body.prepend(overlay);
+
+  return dismiss;
 }

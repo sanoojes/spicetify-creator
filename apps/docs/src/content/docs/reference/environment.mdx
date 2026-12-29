@@ -7,11 +7,11 @@ import { Tabs, TabItem } from "@astrojs/starlight/components";
 
 ## Environment Variables
 
-Loaded automatically via `dotenv`:
+Read from the process environment only. `.env` files are **not** auto-loaded (to prevent untrusted repositories from overriding `SPICETIFY_BIN`):
 
 | Variable         | Effect                                                                                                     |
 | ---------------- | ---------------------------------------------------------------------------------------------------------- |
-| `SPICETIFY_BIN`  | Override Spicetify CLI binary path (defaults to `"spicetify"`)                                             |
+| `SPICETIFY_BIN`  | Override Spicetify CLI binary path (process env only; defaults to `"spicetify"`)                           |
 | `SPICETIFY_SKIP` | Set `"true"` to skip all Spicetify config reads, file copies, HMR injection, and `apply` calls             |
 | `CI`             | Any truthy value enables `SPICETIFY_SKIP` behavior automatically                                           |
 | `IS_DEV`         | Set `"true"` to enable verbose debug logging (same as `-d, --debug`)                                       |

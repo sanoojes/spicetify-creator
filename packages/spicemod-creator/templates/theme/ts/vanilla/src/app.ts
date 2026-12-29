@@ -1,3 +1,10 @@
 import { initOnboarding } from "#/components/Onboarding";
 
-initOnboarding("{{project-name}}");
+const cleanup = initOnboarding("{{project-name}}");
+
+if (import.meta.hot) {
+  import.meta.hot.accept();
+  import.meta.hot.dispose(() => {
+    cleanup();
+  });
+}

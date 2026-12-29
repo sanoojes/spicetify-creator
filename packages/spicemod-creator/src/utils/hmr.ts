@@ -1,9 +1,22 @@
-import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, isAbsolute, relative, resolve } from "node:path";
+import { randomBytes } from "node:crypto";
+import {
+  existsSync,
+  lstatSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { dirname, relative, resolve } from "node:path";
 
-import { normalizePath } from "vite";
+import * as v from "valibot";
 
-import { getEnName } from "@/config";
+import {
+  getEnName,
+  resolveCustomAppExtensionOutputs,
+  resolveCustomAppSubfileOutputs,
+} from "@/config";
 import type { ResolvedSpicetifyConfig } from "@/config/schema";
 import { CHECK, CROSS, DEFAULT_PORT } from "@/constants";
 import { env } from "@/env";
@@ -11,6 +24,13 @@ import { hmrCustomAppFilePath, liveReloadFilePath } from "@/metadata";
 import { pc, urlSlugify } from "@/utils/common";
 import { mkdirp, replace } from "@/utils/fs";
 import { logger } from "@/utils/logger";
+import {
+  assertSafeChildDir,
+  HMR_LOADER_MARKER,
+  HMR_TOKEN_PLACEHOLDER,
+  isPathInsideDir,
+  normalizePosix,
+} from "@/utils/path";
 import {
   getCustomAppsDir,
   getExtensionDir,
@@ -24,7 +44,7 @@ import {
   readBackupMetadata,
   restoreDirBackupFiles,
   restoreThemeSettings,
-  type ThemeSettingsBackup,
+  ThemeSettingsBackupFields,
   writeDirBackupSnapshot,
 } from "@/utils/spicetify/backupState";
 import { VIRTUAL_CUSTOM_APP_BROWSER_PATH } from "@/vite/plugins/customAppHmr";
@@ -34,21 +54,26 @@ const HMR_BACKUP_DIR_NAME = ".sc-hmr-backups";
 const HMR_THEME_BACKUP_DIR_NAME = ".sc-hmr-theme-backups";
 const HMR_BACKUP_META_FILE = "metadata.json";
 
-type CustomAppBackupMeta = {
-  customAppId: string;
-  wasEnabled: boolean;
-  hadExistingDir: boolean;
-};
+const CustomAppBackupMetaSchema = v.object({
+  customAppId: v.pipe(v.string(), v.minLength(1)),
+  wasEnabled: v.boolean(),
+  hadExistingDir: v.boolean(),
+});
 
-type ThemeBackupMeta = ThemeSettingsBackup & {
-  themeId: string;
-};
+const ThemeBackupMetaSchema = v.object({
+  ...ThemeSettingsBackupFields,
+  themeId: v.pipe(v.string(), v.minLength(1)),
+});
 
-type HmrCleanup = (opts?: { apply?: boolean }) => void;
+type CustomAppBackupMeta = v.InferOutput<typeof CustomAppBackupMetaSchema>;
+type ThemeBackupMeta = v.InferOutput<typeof ThemeBackupMetaSchema>;
+
+type HmrCleanup = (opts?: { apply?: boolean; verbose?: boolean }) => void;
 
 export type HmrSession = {
   kind: "extension" | "custom-app" | "theme";
   id: string;
+  token: string;
   signature: string;
   cleanup: HmrCleanup;
 };
@@ -56,6 +81,7 @@ export type HmrSession = {
 type ExtensionHmrPayload = {
   kind: "extension";
   id: string;
+  token: string;
   code: string;
   signature: string;
 };
@@ -64,8 +90,10 @@ type CustomAppHmrPayload = {
   kind: "custom-app";
   id: string;
   port: number;
+  token: string;
   indexCode: string;
-  extensionCode: string | null;
+  subfiles: Array<{ fileName: string; code: string }>;
+  extensions: Array<{ fileName: string; code: string }>;
   manifestJson: string;
   signature: string;
 };
@@ -74,6 +102,7 @@ type ThemeHmrPayload = {
   kind: "theme";
   id: string;
   port: number;
+  token: string;
   themeJsCode: string;
   userCssCode: string;
   colorIniCode: string;
@@ -86,11 +115,15 @@ type HmrPayload = ExtensionHmrPayload | CustomAppHmrPayload | ThemeHmrPayload;
 const pendingRestartSessions = new Map<string, HmrSession>();
 
 function getRootKey(root: string): string {
-  return normalizePath(resolve(root));
+  return normalizePosix(resolve(root));
 }
 
 export function deferHmrRestart(root: string, session: HmrSession): void {
   pendingRestartSessions.set(getRootKey(root), session);
+}
+
+export function getPendingHmrToken(root: string): string | undefined {
+  return pendingRestartSessions.get(getRootKey(root))?.token;
 }
 
 export function flushPendingHmrRestart(root: string): void {
@@ -105,9 +138,25 @@ function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+function requireSlug(config: ResolvedSpicetifyConfig): string {
+  const rawName = getEnName(config.name);
+  const slug = urlSlugify(rawName);
+  if (!slug) {
+    throw new Error(
+      `Invalid project name "${rawName}": slug is empty after sanitization (use ASCII letters or digits).`,
+    );
+  }
+  return slug;
+}
+
 export function getHmrExtensionName(slugifiedName: string, port: number): string {
   const base = slugifiedName || "helper";
   return port === DEFAULT_PORT ? `sc-${base}.js` : `sc-${base}-${port}.js`;
+}
+
+function isValidPortSuffix(portStr: string): boolean {
+  const port = Number(portStr);
+  return Number.isInteger(port) && port >= 1 && port <= 65535;
 }
 
 function isHmrExtensionFile(fileName: string, slugifiedName?: string): boolean {
@@ -115,7 +164,21 @@ function isHmrExtensionFile(fileName: string, slugifiedName?: string): boolean {
     return /^sc-.+\.js$/.test(fileName);
   }
   const base = escapeRegex(slugifiedName);
-  return new RegExp(`^sc-${base}(?:-\\d+)?\\.js$`).test(fileName);
+  const match = fileName.match(new RegExp(`^sc-${base}(?:-(\\d+))?\\.js$`));
+  if (!match) return false;
+  return match[1] === undefined || isValidPortSuffix(match[1]);
+}
+
+function hasHmrLoaderMarker(filePath: string): boolean {
+  try {
+    const stat = lstatSync(filePath, { throwIfNoEntry: false });
+    if (!stat || !stat.isFile()) return false;
+    const content = readFileSync(filePath, "utf8");
+    const firstLine = content.split(/\r?\n/, 1)[0]?.trim();
+    return firstLine === HMR_LOADER_MARKER;
+  } catch {
+    return false;
+  }
 }
 
 export function findHmrExtensions(
@@ -127,14 +190,23 @@ export function findHmrExtensions(
 
   if (existsSync(extDir)) {
     for (const entry of readdirSync(extDir, { withFileTypes: true })) {
-      if (entry.isFile() && isHmrExtensionFile(entry.name, slugifiedName)) {
-        found.add(entry.name);
-      }
+      if (!entry.isFile() || !isHmrExtensionFile(entry.name, slugifiedName)) continue;
+      if (!hasHmrLoaderMarker(resolve(extDir, entry.name))) continue;
+      found.add(entry.name);
     }
   }
 
   for (const extName of configuredExtensions) {
-    if (isHmrExtensionFile(extName, slugifiedName)) {
+    if (!isHmrExtensionFile(extName, slugifiedName)) continue;
+    const filePath = resolve(extDir, extName);
+    if (!isPathInsideDir(extDir, filePath)) continue;
+    const stat = lstatSync(filePath, { throwIfNoEntry: false });
+    if (stat) {
+      if (hasHmrLoaderMarker(filePath)) found.add(extName);
+      continue;
+    }
+    // Only remove missing config entries when scoped to a specific project slug.
+    if (slugifiedName) {
       found.add(extName);
     }
   }
@@ -160,11 +232,11 @@ function getMainDevEntry(config: Exclude<ResolvedSpicetifyConfig, { type: "custo
 }
 
 function toViteDevUrl(rootLink: string, root: string, filePath: string): string {
-  const rel = normalizePath(relative(root, filePath));
-  if (rel && !rel.startsWith("..") && !isAbsolute(rel)) {
+  if (isPathInsideDir(root, filePath)) {
+    const rel = normalizePosix(relative(root, filePath));
     return `${rootLink}/${rel}`;
   }
-  const normalized = normalizePath(filePath);
+  const normalized = normalizePosix(filePath);
   return `${rootLink}/@fs${normalized.startsWith("/") ? "" : "/"}${normalized}`;
 }
 
@@ -173,17 +245,30 @@ function renderLiveReloadLoader(
   root: string,
   entryPath: string,
   removeCmd: string,
+  token: string,
 ): string {
   const sourceCode = readFileSync(liveReloadFilePath, "utf8");
   return replace(sourceCode, {
     __SC_VITE_CLIENT_URL__: JSON.stringify(`${rootLink}/@vite/client`),
     __SC_ENTRY_URL__: JSON.stringify(toViteDevUrl(rootLink, root, entryPath)),
     __SC_REMOVE_CMD__: JSON.stringify(removeCmd),
+    [HMR_TOKEN_PLACEHOLDER]: JSON.stringify(token),
   });
 }
 
+function readIconSafe(iconPath: string, label: string): string {
+  try {
+    return readFileSync(iconPath, "utf8");
+  } catch (err) {
+    throw new Error(
+      `Failed to read ${label} icon at "${iconPath}": ${err instanceof Error ? err.message : String(err)}`,
+      { cause: err },
+    );
+  }
+}
+
 function getBackupDir(baseDir: string, backupDirName: string, id: string): string {
-  return resolve(dirname(baseDir), backupDirName, id);
+  return assertSafeChildDir(resolve(dirname(baseDir), backupDirName), id);
 }
 
 function backupExistingHmrDir<T extends object>(destDir: string, backupDir: string, meta: T): void {
@@ -200,9 +285,10 @@ function backupExistingHmrDir<T extends object>(destDir: string, backupDir: stri
 function restoreHmrDirBackup<T extends { hadExistingDir: boolean }>(
   destDir: string,
   backupDir: string,
+  schema: v.GenericSchema<unknown, T>,
 ): { hadArtifact: boolean; meta: T | undefined } {
   const markerPath = resolve(destDir, HMR_MARKER_FILE);
-  const meta = readBackupMetadata<T>(backupDir, HMR_BACKUP_META_FILE);
+  const meta = readBackupMetadata<T>(backupDir, HMR_BACKUP_META_FILE, schema);
 
   if (!existsSync(markerPath) && !meta) {
     return { hadArtifact: false, meta: undefined };
@@ -234,10 +320,12 @@ function findMarkedHmrDirs(
   slugifiedName?: string,
 ): string[] {
   const found = new Set<string>();
-  const matchesSlug = (id: string) =>
-    !slugifiedName ||
-    id === slugifiedName ||
-    new RegExp(`^${escapeRegex(slugifiedName)}-\\d+$`).test(id);
+  const matchesSlug = (id: string) => {
+    if (!slugifiedName) return true;
+    if (id === slugifiedName) return true;
+    const match = id.match(new RegExp(`^${escapeRegex(slugifiedName)}-(\\d+)$`));
+    return Boolean(match?.[1] && isValidPortSuffix(match[1]));
+  };
 
   collectMatchingSubdirs(baseDir, matchesSlug, true, found);
   collectMatchingSubdirs(resolve(dirname(baseDir), backupDirName), matchesSlug, false, found);
@@ -245,25 +333,56 @@ function findMarkedHmrDirs(
   return [...found];
 }
 
-/**
- * Removes an injected HMR extension file from disk and disables it in Spicetify config.
- */
 function runSpiceChecked(args: string[], verbose?: boolean): void {
   assertSpiceSuccess(args, runSpice(args, { verbose }));
 }
 
+function replaceDirViaStaging(destDir: string, populate: (stageDir: string) => void): void {
+  const parentDir = dirname(destDir);
+  mkdirp(parentDir);
+  const stageDir = resolve(parentDir, `.sc-stage-${process.pid}-${randomBytes(4).toString("hex")}`);
+  mkdirp(stageDir);
+  try {
+    populate(stageDir);
+    rmSync(destDir, { recursive: true, force: true });
+    renameSync(stageDir, destDir);
+  } catch (err) {
+    rmSync(stageDir, { recursive: true, force: true });
+    throw err;
+  }
+}
+
+/**
+ * Removes an injected HMR extension file from disk (only if it carries `HMR_LOADER_MARKER`)
+ * and disables it in Spicetify config.
+ */
 export function cleanupHmrExtension(
   extName: string,
-  { apply = true, removeConfig = true }: { apply?: boolean; removeConfig?: boolean } = {},
+  {
+    apply = true,
+    removeConfig = true,
+    verbose,
+  }: { apply?: boolean; removeConfig?: boolean; verbose?: boolean } = {},
 ): void {
-  const extPath = resolve(getExtensionDir(), extName);
-  rmSync(extPath, { force: true });
+  const extDir = getExtensionDir(verbose);
+  const extPath = assertSafeChildDir(extDir, extName);
+  const stat = lstatSync(extPath, { throwIfNoEntry: false });
+
+  if (stat) {
+    if (!hasHmrLoaderMarker(extPath)) {
+      logger.warn(
+        `Skipping removal of "${extName}" because it does not contain the "${HMR_LOADER_MARKER}" marker.`,
+      );
+      return;
+    }
+    rmSync(extPath, { force: true });
+  }
 
   if (removeConfig) {
-    runSpiceChecked(["config", "extensions", `${extName}-`]);
+    runSpiceChecked(["config", "extensions", `${extName}-`], verbose);
   }
   if (apply) {
-    runSpiceChecked(["apply"]);
+    runSpiceChecked(["apply"], verbose);
   }
 }
 
@@ -273,21 +392,29 @@ export function cleanupHmrExtension(
  */
 export function cleanupHmrCustomApp(
   customAppId: string,
-  { apply = true, removeConfig = true }: { apply?: boolean; removeConfig?: boolean } = {},
+  {
+    apply = true,
+    removeConfig = true,
+    verbose,
+  }: { apply?: boolean; removeConfig?: boolean; verbose?: boolean } = {},
 ): void {
-  const customAppsDir = getCustomAppsDir();
-  const destDir = resolve(customAppsDir, customAppId);
+  const customAppsDir = getCustomAppsDir(verbose);
+  const destDir = assertSafeChildDir(customAppsDir, customAppId);
   const backupDir = getBackupDir(customAppsDir, HMR_BACKUP_DIR_NAME, customAppId);
-  const { hadArtifact, meta } = restoreHmrDirBackup<CustomAppBackupMeta>(destDir, backupDir);
+  const { hadArtifact, meta } = restoreHmrDirBackup<CustomAppBackupMeta>(
+    destDir,
+    backupDir,
+    CustomAppBackupMetaSchema,
+  );
   if (!hadArtifact) {
     return;
   }
 
   if (removeConfig && !meta?.wasEnabled) {
-    runSpiceChecked(["config", "custom_apps", `${customAppId}-`]);
+    runSpiceChecked(["config", "custom_apps", `${customAppId}-`], verbose);
   }
   if (apply) {
-    runSpiceChecked(["apply"]);
+    runSpiceChecked(["apply"], verbose);
   }
 }
 
@@ -297,21 +424,29 @@ export function cleanupHmrCustomApp(
  */
 export function cleanupHmrTheme(
   themeId: string,
-  { apply = true, restoreConfig = true }: { apply?: boolean; restoreConfig?: boolean } = {},
+  {
+    apply = true,
+    restoreConfig = true,
+    verbose,
+  }: { apply?: boolean; restoreConfig?: boolean; verbose?: boolean } = {},
 ): void {
-  const themesDir = getThemesDir();
-  const destDir = resolve(themesDir, themeId);
+  const themesDir = getThemesDir(verbose);
+  const destDir = assertSafeChildDir(themesDir, themeId);
   const backupDir = getBackupDir(themesDir, HMR_THEME_BACKUP_DIR_NAME, themeId);
-  const { hadArtifact, meta } = restoreHmrDirBackup<ThemeBackupMeta>(destDir, backupDir);
+  const { hadArtifact, meta } = restoreHmrDirBackup<ThemeBackupMeta>(
+    destDir,
+    backupDir,
+    ThemeBackupMetaSchema,
+  );
   if (!hadArtifact) {
     return;
   }
 
   if (restoreConfig) {
-    restoreThemeSettings(themeId, meta);
+    restoreThemeSettings(themeId, meta, verbose);
   }
   if (apply) {
-    runSpiceChecked(["apply"]);
+    runSpiceChecked(["apply"], verbose);
   }
 }
 
@@ -334,17 +469,20 @@ function buildExtensionPayload(
   config: Extract<ResolvedSpicetifyConfig, { type: "extension" }>,
   port: number,
   root: string,
+  token: string,
 ): ExtensionHmrPayload {
-  const id = getHmrExtensionName(urlSlugify(getEnName(config.name)), port);
+  const id = getHmrExtensionName(requireSlug(config), port);
   const code = renderLiveReloadLoader(
     rootLink,
     root,
     getMainDevEntry(config),
     `spicetify config extensions ${id}- && spicetify apply`,
+    token,
   );
   return {
     kind: "extension",
     id,
+    token,
     code,
     signature: JSON.stringify({ kind: "extension", id, code }),
   };
@@ -355,9 +493,9 @@ function buildCustomAppPayload(
   config: Extract<ResolvedSpicetifyConfig, { type: "custom-app" }>,
   port: number,
   root: string,
+  token: string,
 ): CustomAppHmrPayload {
-  const identifier = getEnName(config.name);
-  const id = getHmrCustomAppId(urlSlugify(identifier), port);
+  const id = getHmrCustomAppId(requireSlug(config), port);
   const removeCmd = `spicetify config custom_apps ${id}- && spicetify apply`;
 
   const hmrCustomAppIndex = readFileSync(hmrCustomAppFilePath, "utf8");
@@ -365,19 +503,29 @@ function buildCustomAppPayload(
     _HOST_LINK: JSON.stringify(`${rootLink}${VIRTUAL_CUSTOM_APP_BROWSER_PATH}`),
     _VITE_CLIENT_LINK: JSON.stringify(`${rootLink}/@vite/client`),
     __SC_REMOVE_CMD__: JSON.stringify(removeCmd),
+    [HMR_TOKEN_PLACEHOLDER]: JSON.stringify(token),
   });
 
-  const extensionCode = config.entry.extension
-    ? renderLiveReloadLoader(rootLink, root, config.entry.extension, removeCmd)
-    : null;
+  const extensions = resolveCustomAppExtensionOutputs(config, "js").map((output) => ({
+    fileName: output.fileName,
+    code: renderLiveReloadLoader(rootLink, root, output.entry, removeCmd, token),
+  }));
+  const subfiles = resolveCustomAppSubfileOutputs(
+    config,
+    root,
+    extensions.map((ext) => ext.fileName),
+  ).map((output) => ({
+    fileName: output.fileName,
+    code: renderLiveReloadLoader(rootLink, root, output.entry, removeCmd, token),
+  }));
 
-  const icon = readFileSync(config.icon.default).toString();
-  const activeIcon = config.icon.active ? readFileSync(config.icon.active).toString() : icon;
+  const icon = readIconSafe(config.icon.default, "default");
+  const activeIcon = config.icon.active ? readIconSafe(config.icon.active, "active") : icon;
   const manifestJson = JSON.stringify(
     {
       name: config.name,
-      subfiles: [],
-      subfiles_extension: extensionCode ? ["extension.js"] : [],
+      subfiles: subfiles.map((subfile) => subfile.fileName),
+      subfiles_extension: extensions.map((ext) => ext.fileName),
       icon,
       "active-icon": activeIcon,
     },
@@ -389,10 +537,19 @@ function buildCustomAppPayload(
     kind: "custom-app",
     id,
     port,
+    token,
     indexCode,
-    extensionCode,
+    subfiles,
+    extensions,
     manifestJson,
-    signature: JSON.stringify({ kind: "custom-app", id, indexCode, extensionCode, manifestJson }),
+    signature: JSON.stringify({
+      kind: "custom-app",
+      id,
+      indexCode,
+      subfiles,
+      extensions,
+      manifestJson,
+    }),
   };
 }
 
@@ -424,10 +581,17 @@ function buildThemePayload(
   config: Extract<ResolvedSpicetifyConfig, { type: "theme" }>,
   port: number,
   root: string,
+  token: string,
 ): ThemeHmrPayload {
-  const id = getHmrThemeId(urlSlugify(getEnName(config.name)), port);
+  const id = getHmrThemeId(requireSlug(config), port);
   const removeCmd = 'spicetify config current_theme "" && spicetify apply';
-  const themeJsCode = renderLiveReloadLoader(rootLink, root, getMainDevEntry(config), removeCmd);
+  const themeJsCode = renderLiveReloadLoader(
+    rootLink,
+    root,
+    getMainDevEntry(config),
+    removeCmd,
+    token,
+  );
   const userCssCode = "/* Spicemod Creator Dev HMR Theme */\n";
   const colorScheme = config.colorScheme;
   const colorIniCode = buildGenericThemeColorIni(colorScheme);
@@ -436,6 +600,7 @@ function buildThemePayload(
     kind: "theme",
     id,
     port,
+    token,
     themeJsCode,
     userCssCode,
     colorIniCode,
@@ -456,15 +621,16 @@ function buildHmrPayload(
   config: ResolvedSpicetifyConfig,
   port: number,
   root: string,
+  token: string,
 ): HmrPayload & { verbose?: boolean } {
   const verbose = config.verbose;
   if (config.type === "custom-app") {
-    return { ...buildCustomAppPayload(rootLink, config, port, root), verbose };
+    return { ...buildCustomAppPayload(rootLink, config, port, root, token), verbose };
   }
   if (config.type === "theme") {
-    return { ...buildThemePayload(rootLink, config, port, root), verbose };
+    return { ...buildThemePayload(rootLink, config, port, root, token), verbose };
   }
-  return { ...buildExtensionPayload(rootLink, config, port, root), verbose };
+  return { ...buildExtensionPayload(rootLink, config, port, root, token), verbose };
 }
 
 /**
@@ -498,7 +664,13 @@ async function runHmrApply(
     logger.debug(`Preparing Vite live reload ${label}...`);
     if (env.skipSpicetify) {
       logger.info(pc.yellow(`Skipping Spicetify HMR ${label} injection...`));
-      return { kind: payload.kind, id: payload.id, signature: payload.signature, cleanup };
+      return {
+        kind: payload.kind,
+        id: payload.id,
+        token: payload.token,
+        signature: payload.signature,
+        cleanup,
+      };
     }
 
     await onApply(markDirty);
@@ -519,7 +691,13 @@ async function runHmrApply(
     }
   }
 
-  return { kind: payload.kind, id: payload.id, signature: payload.signature, cleanup };
+  return {
+    kind: payload.kind,
+    id: payload.id,
+    token: payload.token,
+    signature: payload.signature,
+    cleanup,
+  };
 }
 
 let warnedDevToolsDisabled = false;
@@ -546,17 +724,43 @@ function applyExtensionPayload(
     payload,
     "extension",
     async (markDirty) => {
-      const spiceConfig = await getSpicetifyConfig();
+      const spiceConfig = await getSpicetifyConfig(payload.verbose);
       warnIfDevToolsDisabled(spiceConfig);
-      const destDir = getExtensionDir();
+      const destDir = getExtensionDir(payload.verbose);
+      const extPath = assertSafeChildDir(destDir, payload.id);
+      const existing = lstatSync(extPath, { throwIfNoEntry: false });
+      if (existing?.isSymbolicLink()) {
+        throw new Error(`Refusing to overwrite symlink at "${extPath}".`);
+      }
       markDirty();
       mkdirp(destDir);
-      writeFileSync(resolve(destDir, payload.id), payload.code);
+      writeFileSync(extPath, payload.code);
 
       runSpiceChecked(["config", "extensions", payload.id], payload.verbose);
       runSpiceChecked(["apply"], payload.verbose);
     },
-    ({ apply }) => cleanupHmrExtension(payload.id, { apply }),
+    ({ apply }) => cleanupHmrExtension(payload.id, { apply, verbose: payload.verbose }),
+  );
+}
+
+function writeCustomAppStage(stageDir: string, payload: CustomAppHmrPayload): void {
+  writeFileSync(resolve(stageDir, "index.js"), payload.indexCode);
+  for (const subfile of payload.subfiles) {
+    const subfilePath = resolve(stageDir, subfile.fileName);
+    if (!isPathInsideDir(stageDir, subfilePath)) {
+      throw new Error(`Refusing to write HMR subfile outside staging dir: "${subfile.fileName}"`);
+    }
+    mkdirp(dirname(subfilePath));
+    writeFileSync(subfilePath, subfile.code);
+  }
+  for (const ext of payload.extensions) {
+    const extPath = assertSafeChildDir(stageDir, ext.fileName);
+    writeFileSync(extPath, ext.code);
+  }
+  writeFileSync(resolve(stageDir, "manifest.json"), payload.manifestJson);
+  writeFileSync(
+    resolve(stageDir, HMR_MARKER_FILE),
+    JSON.stringify({ customAppId: payload.id, port: payload.port }, null, 2),
   );
 }
 
@@ -567,10 +771,10 @@ function applyCustomAppPayload(
     payload,
     "custom-app",
     async (markDirty) => {
-      const spiceConfig = await getSpicetifyConfig();
+      const spiceConfig = await getSpicetifyConfig(payload.verbose);
       warnIfDevToolsDisabled(spiceConfig);
-      const customAppsDir = getCustomAppsDir();
-      const destDir = resolve(customAppsDir, payload.id);
+      const customAppsDir = getCustomAppsDir(payload.verbose);
+      const destDir = assertSafeChildDir(customAppsDir, payload.id);
       const enabledApps = new Set(spiceConfig.AdditionalOptions.custom_apps);
       const wasEnabled = enabledApps.has(payload.id);
 
@@ -584,26 +788,12 @@ function applyCustomAppPayload(
           hadExistingDir: existsSync(destDir),
         },
       );
-      rmSync(destDir, { recursive: true, force: true });
-      mkdirp(destDir);
-
-      writeFileSync(resolve(destDir, "index.js"), payload.indexCode);
-      const extensionJsPath = resolve(destDir, "extension.js");
-      if (payload.extensionCode) {
-        writeFileSync(extensionJsPath, payload.extensionCode);
-      } else {
-        rmSync(extensionJsPath, { force: true });
-      }
-      writeFileSync(resolve(destDir, "manifest.json"), payload.manifestJson);
-      writeFileSync(
-        resolve(destDir, HMR_MARKER_FILE),
-        JSON.stringify({ customAppId: payload.id, port: payload.port }, null, 2),
-      );
+      replaceDirViaStaging(destDir, (stageDir) => writeCustomAppStage(stageDir, payload));
 
       runSpiceChecked(["config", "custom_apps", payload.id], payload.verbose);
       runSpiceChecked(["apply"], payload.verbose);
     },
-    ({ apply }) => cleanupHmrCustomApp(payload.id, { apply }),
+    ({ apply }) => cleanupHmrCustomApp(payload.id, { apply, verbose: payload.verbose }),
   );
 }
 
@@ -612,10 +802,10 @@ function applyThemePayload(payload: ThemeHmrPayload & { verbose?: boolean }): Pr
     payload,
     "theme",
     async (markDirty) => {
-      const spiceConfig = await getSpicetifyConfig();
+      const spiceConfig = await getSpicetifyConfig(payload.verbose);
       warnIfDevToolsDisabled(spiceConfig);
-      const themesDir = getThemesDir();
-      const destDir = resolve(themesDir, payload.id);
+      const themesDir = getThemesDir(payload.verbose);
+      const destDir = assertSafeChildDir(themesDir, payload.id);
 
       markDirty();
       backupExistingHmrDir<ThemeBackupMeta>(
@@ -630,21 +820,20 @@ function applyThemePayload(payload: ThemeHmrPayload & { verbose?: boolean }): Pr
           previousInjectCss: spiceConfig.Setting.inject_css || "1",
         },
       );
-      rmSync(destDir, { recursive: true, force: true });
-      mkdirp(destDir);
-
-      writeFileSync(resolve(destDir, "theme.js"), payload.themeJsCode);
-      writeFileSync(resolve(destDir, "user.css"), payload.userCssCode);
-      writeFileSync(resolve(destDir, "color.ini"), payload.colorIniCode);
-      writeFileSync(
-        resolve(destDir, HMR_MARKER_FILE),
-        JSON.stringify({ themeId: payload.id, port: payload.port }, null, 2),
-      );
+      replaceDirViaStaging(destDir, (stageDir) => {
+        writeFileSync(resolve(stageDir, "theme.js"), payload.themeJsCode);
+        writeFileSync(resolve(stageDir, "user.css"), payload.userCssCode);
+        writeFileSync(resolve(stageDir, "color.ini"), payload.colorIniCode);
+        writeFileSync(
+          resolve(stageDir, HMR_MARKER_FILE),
+          JSON.stringify({ themeId: payload.id, port: payload.port }, null, 2),
+        );
+      });
 
       applyThemeSpicetifyConfig(payload.id, payload.colorScheme, spiceConfig, payload.verbose);
       runSpiceChecked(["apply"], payload.verbose);
     },
-    ({ apply }) => cleanupHmrTheme(payload.id, { apply }),
+    ({ apply }) => cleanupHmrTheme(payload.id, { apply, verbose: payload.verbose }),
   );
 }
 
@@ -658,12 +847,14 @@ export async function reconcileHmrInjection(
   config: ResolvedSpicetifyConfig,
   port: number,
   root: string = process.cwd(),
+  token?: string,
 ): Promise<HmrSession> {
   const rootKey = getRootKey(root);
   const prev = pendingRestartSessions.get(rootKey);
   pendingRestartSessions.delete(rootKey);
 
-  const payload = buildHmrPayload(rootLink, config, port, root);
+  const sessionToken = token ?? prev?.token ?? randomBytes(16).toString("hex");
+  const payload = buildHmrPayload(rootLink, config, port, root, sessionToken);
 
   if (prev) {
     if (env.skipSpicetify) {
@@ -694,8 +885,9 @@ export const injectHMRExtension = async (
   config: Extract<ResolvedSpicetifyConfig, { type: "extension" }>,
   port: number,
   root: string = process.cwd(),
+  token: string = randomBytes(16).toString("hex"),
 ): Promise<HmrCleanup> => {
-  const payload = buildExtensionPayload(rootLink, config, port, root);
+  const payload = buildExtensionPayload(rootLink, config, port, root, token);
   const session = await applyExtensionPayload(payload);
   return session.cleanup;
 };
@@ -705,11 +897,12 @@ export const injectHMRTheme = async (
   config: ResolvedSpicetifyConfig,
   port: number,
   root: string = process.cwd(),
+  token: string = randomBytes(16).toString("hex"),
 ): Promise<HmrCleanup> => {
   if (config.type !== "theme") {
     throw new Error("only supports theme templates");
   }
-  const payload = buildThemePayload(rootLink, config, port, root);
+  const payload = buildThemePayload(rootLink, config, port, root, token);
   const session = await applyThemePayload(payload);
   return session.cleanup;
 };
@@ -719,11 +912,12 @@ export const injectHMRCustomApp = async (
   config: ResolvedSpicetifyConfig,
   port: number,
   root: string = process.cwd(),
+  token: string = randomBytes(16).toString("hex"),
 ): Promise<HmrCleanup> => {
   if (config.type !== "custom-app") {
     throw new Error("only supports custom-app templates");
   }
-  const payload = buildCustomAppPayload(rootLink, config, port, root);
+  const payload = buildCustomAppPayload(rootLink, config, port, root, token);
   const session = await applyCustomAppPayload(payload);
   return session.cleanup;
 };

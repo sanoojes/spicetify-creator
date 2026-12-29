@@ -10,7 +10,7 @@ export default defineConfig({
     starlight({
       title: "@spicemod/creator",
       description:
-        "CLI and Vite plugin for building Spicetify extensions, themes, and custom apps.",
+        "CLI and Vite 8 plugin for building Spicetify extensions, themes, and custom apps.",
       plugins: [
         starlightMdTxt({
           includeDrafts: false,
@@ -24,7 +24,7 @@ export default defineConfig({
             { label: "Docs", link: "/getting-started/" },
             { label: "Guides", link: "/guides/extensions/" },
             { label: "Reference", link: "/reference/cli/" },
-            { label: "Changelog", link: "/changelog" },
+            { label: "Changelog", link: "/changelog/" },
           ],
         }),
       ],

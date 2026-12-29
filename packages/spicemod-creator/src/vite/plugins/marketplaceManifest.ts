@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { isAbsolute, relative, resolve } from "node:path";
+import { relative, resolve } from "node:path";
 
 import { normalizePath, type Plugin, type ResolvedConfig, type Rolldown } from "vite";
 
@@ -16,6 +16,7 @@ import {
   writeMarketplaceManifestFile,
 } from "@/marketplace";
 import { isHttpUrl } from "@/marketplace/schema";
+import { isPathInsideDir } from "@/utils/path";
 
 type EnvBuildState = {
   completedOutputs: number;
@@ -29,6 +30,11 @@ type EnvBuildState = {
   };
 };
 
+type PluginBundleContext = {
+  error: (message: string) => never;
+  emitFile: (file: { type: "asset"; fileName: string; source: string }) => void;
+};
+
 function resetBundleAccumulators(state: EnvBuildState) {
   state.completedOutputs = 0;
   state.mainAbsPath = undefined;
@@ -37,12 +43,9 @@ function resetBundleAccumulators(state: EnvBuildState) {
   state.inMemoryPaths.clear();
 }
 
-function isInsideDir(targetAbs: string, dirAbs: string): string | undefined {
-  const rel = normalizePath(relative(dirAbs, targetAbs));
-  if (!rel || rel === "." || rel.startsWith("..") || isAbsolute(rel)) {
-    return undefined;
-  }
-  return rel;
+function getRelativeSubpath(targetAbs: string, dirAbs: string): string | undefined {
+  if (!isPathInsideDir(dirAbs, targetAbs)) return undefined;
+  return normalizePath(relative(dirAbs, targetAbs));
 }
 
 function recordBundleOutputs(
@@ -101,6 +104,93 @@ function getCollisionError(
     return `Marketplace manifest "${relToOutDir}" collides with an existing file in Vite publicDir ("${publicDir}"). Remove the static file or change marketplace.outFile.`;
   }
   return undefined;
+}
+
+function resolveManifestTarget(
+  cfg: ResolvedSpicetifyConfig,
+  viteRoot: string,
+  outDir: string,
+  publicDir: string | undefined,
+  ctx: PluginBundleContext,
+): { outFileAbs: string; relToOutDir: string | undefined; isFragment: boolean } {
+  const repoRoot = resolveRepoRoot(viteRoot, cfg.marketplace?.rootDir);
+  const isFragment = cfg.marketplace?.mode === "fragment";
+  const outFileAbs = isFragment
+    ? resolve(outDir, MARKETPLACE_FRAGMENT_FILE)
+    : resolveMarketplaceManifestPath(viteRoot, repoRoot, cfg.marketplace);
+  const relToOutDir = getRelativeSubpath(outFileAbs, outDir);
+  const collisionError = getCollisionError(cfg, outDir, outFileAbs, relToOutDir, publicDir);
+  if (collisionError) {
+    ctx.error(collisionError);
+  }
+  return { outFileAbs, relToOutDir, isFragment };
+}
+
+function emitOrQueueManifest(params: {
+  ctx: PluginBundleContext;
+  state: EnvBuildState;
+  outFileAbs: string;
+  relToOutDir: string | undefined;
+  doc: ReturnType<typeof composeManifestDocument>;
+  bundle: Record<string, Rolldown.OutputAsset | Rolldown.OutputChunk>;
+  isWrite: boolean;
+}): void {
+  const { ctx, state, outFileAbs, relToOutDir, doc, bundle, isWrite } = params;
+  if (relToOutDir) {
+    if (bundle[relToOutDir]) {
+      ctx.error(
+        `Marketplace manifest "${relToOutDir}" collides with an existing emitted bundle file.`,
+      );
+    }
+    ctx.emitFile({
+      type: "asset",
+      fileName: relToOutDir,
+      source: serializeManifestDocument(doc),
+    });
+    return;
+  }
+  if (isWrite) {
+    state.pendingWrite = { outFileAbs, doc };
+  }
+}
+
+function finalizeMarketplaceEntry(params: {
+  cfg: ResolvedSpicetifyConfig;
+  viteRoot: string;
+  outDir: string;
+  collected: {
+    mainAbsPath?: string;
+    userCssAbsPath?: string;
+    builtThemeJsPath?: string;
+    inMemoryPaths: Set<string>;
+  };
+  logger: ResolvedConfig["logger"] | undefined;
+  ctx: PluginBundleContext;
+}) {
+  const { cfg, viteRoot, outDir, collected, logger, ctx } = params;
+  const resolved = resolveMarketplaceEntry({
+    config: cfg,
+    viteRoot,
+    outDir,
+    builtMainPath: collected.mainAbsPath,
+    builtUserCssPath: collected.userCssAbsPath,
+    builtThemeJsPath: collected.builtThemeJsPath,
+    inMemoryBundlePaths: collected.inMemoryPaths,
+  });
+
+  for (const warning of resolved.warnings) {
+    logger?.warn(`[spicetify:marketplace] ${warning}`, { timestamp: true });
+  }
+
+  if (resolved.errors.length > 0 || !resolved.entry) {
+    const details = resolved.errors.map((err) => `  - ${err}`).join("\n");
+    const message = `Invalid Spicetify Marketplace manifest configuration:\n${details}`;
+    if (cfg.marketplace?.strict !== false) ctx.error(message);
+    logger?.warn(`[spicetify:marketplace] ${message}`, { timestamp: true });
+    return undefined;
+  }
+
+  return resolved.entry;
 }
 
 export function marketplaceManifestPlugin(getConfig: () => ResolvedSpicetifyConfig): Plugin {
@@ -188,83 +278,39 @@ export function marketplaceManifestPlugin(getConfig: () => ResolvedSpicetifyConf
         outputOptions.dir ?? resolve(viteRoot, viteResolvedConfig?.build.outDir ?? "dist");
 
       recordBundleOutputs(state, cfg, outDir, bundle);
+      if (state.completedOutputs < expectedOutputs) return;
 
-      if (state.completedOutputs < expectedOutputs) {
-        return;
-      }
-
-      const {
-        mainAbsPath: collectedMain,
-        userCssAbsPath: collectedCss,
-        builtThemeJsPath: collectedThemeJs,
-      } = state;
-      const collectedInMemory = new Set(state.inMemoryPaths);
+      const collected = {
+        mainAbsPath: state.mainAbsPath,
+        userCssAbsPath: state.userCssAbsPath,
+        builtThemeJsPath: state.builtThemeJsPath,
+        inMemoryPaths: new Set(state.inMemoryPaths),
+      };
       resetBundleAccumulators(state);
 
-      const repoRoot = resolveRepoRoot(viteRoot, cfg.marketplace.rootDir);
-      const isFragment = cfg.marketplace.mode === "fragment";
-      const outFileAbs = isFragment
-        ? resolve(outDir, MARKETPLACE_FRAGMENT_FILE)
-        : resolveMarketplaceManifestPath(viteRoot, repoRoot, cfg.marketplace);
-      const relToOutDir = isInsideDir(outFileAbs, outDir);
-      const collisionError = getCollisionError(
+      const { outFileAbs, relToOutDir, isFragment } = resolveManifestTarget(
         cfg,
-        outDir,
-        outFileAbs,
-        relToOutDir,
-        viteResolvedConfig?.publicDir,
-      );
-      if (collisionError) {
-        this.error(collisionError);
-      }
-
-      const resolved = resolveMarketplaceEntry({
-        config: cfg,
         viteRoot,
         outDir,
-        builtMainPath: collectedMain,
-        builtUserCssPath: collectedCss,
-        builtThemeJsPath: collectedThemeJs,
-        inMemoryBundlePaths: collectedInMemory,
+        viteResolvedConfig?.publicDir,
+        this,
+      );
+
+      const entry = finalizeMarketplaceEntry({
+        cfg,
+        viteRoot,
+        outDir,
+        collected,
+        logger: viteResolvedConfig?.logger,
+        ctx: this,
       });
+      if (!entry) return;
 
-      const log = viteResolvedConfig?.logger;
-      for (const warning of resolved.warnings) {
-        log?.warn(`[spicetify:marketplace] ${warning}`, { timestamp: true });
-      }
-
-      if (resolved.errors.length > 0 || !resolved.entry) {
-        const details = resolved.errors.map((err) => `  - ${err}`).join("\n");
-        const message = `Invalid Spicetify Marketplace manifest configuration:\n${details}`;
-        if (cfg.marketplace.strict !== false) this.error(message);
-        log?.warn(`[spicetify:marketplace] ${message}`, { timestamp: true });
-        return;
-      }
-
-      const doc = composeManifestDocument(resolved.entry, outFileAbs, {
+      const doc = composeManifestDocument(entry, outFileAbs, {
         mode: isFragment ? "single" : cfg.marketplace.mode,
         extraEntries: cfg.marketplace.entries,
       });
-
-      if (relToOutDir) {
-        if (bundle[relToOutDir]) {
-          this.error(
-            `Marketplace manifest "${relToOutDir}" collides with an existing emitted bundle file.`,
-          );
-        }
-        this.emitFile({
-          type: "asset",
-          fileName: relToOutDir,
-          source: serializeManifestDocument(doc),
-        });
-        return;
-      }
-      if (isWrite) {
-        state.pendingWrite = {
-          outFileAbs,
-          doc,
-        };
-      }
+      emitOrQueueManifest({ ctx: this, state, outFileAbs, relToOutDir, doc, bundle, isWrite });
     },
 
     writeBundle() {

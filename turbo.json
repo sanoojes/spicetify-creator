@@ -1,11 +1,10 @@
 {
   "$schema": "https://turborepo.dev/schema.json",
   "ui": "tui",
-  "globalDependencies": [".oxfmtrc.json", ".oxlintrc.json"],
   "tasks": {
     "build": {
       "dependsOn": ["^build"],
-      "outputs": ["dist/**", "src/create/dist/**"]
+      "outputs": ["dist/**"]
     },
     "typecheck": {
       "dependsOn": ["^build"],
@@ -18,18 +17,6 @@
     "dev": {
       "cache": false,
       "persistent": true
-    },
-    "//#fmt": {
-      "cache": false
-    },
-    "//#fmt:check": {
-      "outputs": []
-    },
-    "//#lint": {
-      "outputs": []
-    },
-    "//#lint:fix": {
-      "cache": false
     }
   }
 }

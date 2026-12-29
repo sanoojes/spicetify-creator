@@ -29,7 +29,7 @@ Spicetify Marketplace discovers creations from **public GitHub repositories** th
 
 2. **Add a preview image and update `README.md` and `package.json`** (`description`, `author`, `keywords`).
 
-3. **Generate a root `manifest.json`** where all local paths are relative to the Git repository root (or `http://` / `https://` URLs).
+3. **Generate a root `manifest.json`** where all local paths are relative to the Git repository root (or `https://` URLs; `http://` remote URLs are rejected).
 
 4. **Ensure built files referenced by `manifest.json` are committed** (either on your default branch or via a release/`dist` branch).
 
@@ -218,7 +218,7 @@ Marketplace lets users browse custom apps, while installation stays manual via y
 
 ## Monorepos
 
-To publish multiple creations from subdirectories in a single repository, Marketplace supports a JSON array in `<repoRoot>/manifest.json`. Set `mode: "merge"` in each package's config so `vite build` (or `sc manifest --merge`) upserts that package's entry by `(name, type)` with paths relative to the Git repository root (for parallel workspace builds, use `mode: "fragment"` and `sc manifest --collect` — see [Monorepos](#monorepos) below):
+To publish multiple creations from subdirectories in a single repository, Marketplace supports a JSON array in `<repoRoot>/manifest.json`. Set `mode: "merge"` in each package's config so `vite build` (or `sc manifest --merge`) upserts that package's entry by `(name, type)` with paths relative to the Git repository root (for parallel workspace builds, use `mode: "fragment"` and `sc manifest --collect` — see [Parallel Monorepo Builds](#parallel-monorepo-builds) below):
 
 ```ts title="packages/hide-podcasts/vite.config.ts"
 import { defineConfig } from "vite";
@@ -246,7 +246,9 @@ Scaffolded projects ignore `/dist` in `.gitignore` by default. Instead of commit
 
 2. Set `marketplace.baseUrl` in `vite.config.ts` to match your Pages URL and chosen subpath (for example `https://<username>.github.io/<repo>/spice`), then generate root `manifest.json` (`vite build` or `sc manifest --base-url ...`) and commit `manifest.json`.
 
-3. Add `.github/workflows/pages.yml` using GitHub's official Pages actions (`actions/configure-pages@v5`, `actions/upload-pages-artifact@v3`, `actions/deploy-pages@v4`). Change `SPICE_SUBPATH` (or leave it empty `.` to publish at root) and pick the setup step for your package manager:
+3. Add `.github/workflows/pages.yml` using GitHub's official Pages actions (`actions/configure-pages@v5`, `actions/upload-pages-artifact@v3`, `actions/deploy-pages@v5`). Set `SPICE_SUBPATH` to `""` to publish at the site root, and pick the setup step for your package manager:
+
+   > **Security tip:** Pin every `uses:` action to a full 40-character commit SHA in production workflows (`# TODO(pin-sha)` markers below).
 
 </Steps>
 
@@ -279,12 +281,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
+        # TODO(pin-sha): pin actions/checkout@v7 to a commit SHA
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Setup Pages
+        # TODO(pin-sha): pin actions/configure-pages@v5 to a commit SHA
         uses: actions/configure-pages@v5
 
       - name: Setup Bun
+        # TODO(pin-sha): pin oven-sh/setup-bun@v2 to a commit SHA
         uses: oven-sh/setup-bun@v2
 
       - name: Install & Build
@@ -299,6 +306,7 @@ jobs:
           cp -r dist/. "_site/${SPICE_SUBPATH}/"
 
       - name: Upload artifact
+        # TODO(pin-sha): pin actions/upload-pages-artifact@v3 to a commit SHA
         uses: actions/upload-pages-artifact@v3
         with:
           path: "_site"
@@ -312,7 +320,8 @@ jobs:
     steps:
       - name: Deploy to GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v4
+        # TODO(pin-sha): pin actions/deploy-pages@v5 to a commit SHA
+        uses: actions/deploy-pages@v5
 ```
 
   </TabItem>
@@ -343,12 +352,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
+        # TODO(pin-sha): pin actions/checkout@v7 to a commit SHA
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Setup Pages
+        # TODO(pin-sha): pin actions/configure-pages@v5 to a commit SHA
         uses: actions/configure-pages@v5
 
       - name: Setup Node.js
+        # TODO(pin-sha): pin actions/setup-node@v7 to a commit SHA
         uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -366,6 +380,7 @@ jobs:
           cp -r dist/. "_site/${SPICE_SUBPATH}/"
 
       - name: Upload artifact
+        # TODO(pin-sha): pin actions/upload-pages-artifact@v3 to a commit SHA
         uses: actions/upload-pages-artifact@v3
         with:
           path: "_site"
@@ -379,7 +394,8 @@ jobs:
     steps:
       - name: Deploy to GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v4
+        # TODO(pin-sha): pin actions/deploy-pages@v5 to a commit SHA
+        uses: actions/deploy-pages@v5
 ```
 
   </TabItem>
@@ -410,13 +426,18 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
+        # TODO(pin-sha): pin actions/checkout@v7 to a commit SHA
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Setup Pages
+        # TODO(pin-sha): pin actions/configure-pages@v5 to a commit SHA
         uses: actions/configure-pages@v5
 
       # Setup pnpm, Node.js runtime, and run pnpm install automatically
       - name: Setup pnpm
+        # TODO(pin-sha): pin pnpm/setup@v3 to a commit SHA
         uses: pnpm/setup@v3
         with:
           runtime: node@24
@@ -434,6 +455,7 @@ jobs:
           cp -r dist/. "_site/${SPICE_SUBPATH}/"
 
       - name: Upload artifact
+        # TODO(pin-sha): pin actions/upload-pages-artifact@v3 to a commit SHA
         uses: actions/upload-pages-artifact@v3
         with:
           path: "_site"
@@ -447,7 +469,8 @@ jobs:
     steps:
       - name: Deploy to GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v4
+        # TODO(pin-sha): pin actions/deploy-pages@v5 to a commit SHA
+        uses: actions/deploy-pages@v5
 ```
 
   </TabItem>
@@ -459,7 +482,7 @@ jobs:
   all, you can simply commit `/dist` on `main` (or push builds to a separate `branch: "dist"`).
 </Aside>
 
-## Monorepos
+## Parallel Monorepo Builds
 
 For parallel workspace builds (Turborepo, Bun, pnpm), avoid `mode: "merge"` because multiple builds writing the same root `manifest.json` concurrently can race. Instead, set `mode: "fragment"` in each package's `vite.config.ts`:
 

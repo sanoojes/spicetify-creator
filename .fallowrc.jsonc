@@ -7,6 +7,96 @@
   "rules": {
     "unused-dependencies": "warn",
   },
+  "boundaries": {
+    "zones": [
+      {
+        "name": "entry",
+        "patterns": [
+          "packages/spicemod-creator/src/bin.ts",
+          "packages/spicemod-creator/src/cli.ts",
+          "packages/spicemod-creator/src/index.ts",
+        ],
+      },
+      {
+        "name": "commands",
+        "patterns": ["packages/spicemod-creator/src/commands/*.ts"],
+      },
+      {
+        "name": "create",
+        "patterns": [
+          "packages/spicemod-creator/src/create/*.ts",
+          "packages/spicemod-creator/src/create/types/*.ts",
+        ],
+      },
+      {
+        "name": "vite",
+        "patterns": [
+          "packages/spicemod-creator/src/vite/*.ts",
+          "packages/spicemod-creator/src/vite/plugins/*.ts",
+        ],
+      },
+      {
+        "name": "marketplace",
+        "patterns": ["packages/spicemod-creator/src/marketplace/*.ts"],
+      },
+      {
+        "name": "config",
+        "patterns": ["packages/spicemod-creator/src/config/*.ts"],
+      },
+      {
+        "name": "utils",
+        "patterns": [
+          "packages/spicemod-creator/src/utils/*.ts",
+          "packages/spicemod-creator/src/utils/spicetify/*.ts",
+        ],
+      },
+      {
+        "name": "shared",
+        "patterns": [
+          "packages/spicemod-creator/src/choices.ts",
+          "packages/spicemod-creator/src/constants.ts",
+          "packages/spicemod-creator/src/env.ts",
+          "packages/spicemod-creator/src/metadata.ts",
+        ],
+      },
+    ],
+    "rules": [
+      {
+        "from": "entry",
+        "allow": ["commands", "create", "vite", "marketplace", "config", "utils", "shared"],
+      },
+      {
+        "from": "commands",
+        "allow": ["create", "vite", "marketplace", "config", "utils", "shared"],
+      },
+      {
+        "from": "create",
+        "allow": ["config", "marketplace", "utils", "shared"],
+        "allowTypeOnly": ["commands"],
+      },
+      {
+        "from": "vite",
+        "allow": ["config", "marketplace", "utils", "shared"],
+      },
+      {
+        "from": "marketplace",
+        "allow": ["config", "utils", "shared"],
+      },
+      {
+        "from": "config",
+        "allow": ["marketplace", "utils", "shared"],
+      },
+      {
+        "from": "utils",
+        // utils/hmr.ts currently imports VIRTUAL_CUSTOM_APP_BROWSER_PATH from vite/plugins/customAppHmr.ts
+        "allow": ["config", "shared", "vite"],
+      },
+      {
+        "from": "shared",
+        "allow": ["utils"],
+      },
+    ],
+  },
   "ignoreExports": [
     { "file": "packages/spicemod-creator/src/create/index.ts", "exports": ["*"] },
     { "file": "packages/spicemod-creator/src/metadata.ts", "exports": ["*"] },

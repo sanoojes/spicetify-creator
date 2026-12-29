@@ -97,6 +97,7 @@ vi.mock("@/utils/spicetify", () => {
 import { previewProject } from "@/commands/preview";
 import { resolveSpicetifyConfig } from "@/config";
 import { HMR_MARKER_FILE } from "@/utils/hmr";
+import { HMR_LOADER_MARKER } from "@/utils/path";
 import { collectBuiltSpicetifyArtifacts } from "@/utils/spicetify/apply";
 
 const tempDirs: string[] = [];
@@ -170,7 +171,7 @@ export default { plugins: [spicetify({ type: "extension", copy: false, apply: fa
 
     // Simulate stale HMR helper left in Spicetify Extensions
     const staleHmrPath = join(userdata, "Extensions", "sc-demo-ext.js");
-    writeFileSync(staleHmrPath, "// stale hmr");
+    writeFileSync(staleHmrPath, `${HMR_LOADER_MARKER}\n// stale hmr`);
     state.extensions = ["sc-demo-ext.js"];
 
     await previewProject({ root: projectRoot });
@@ -235,7 +236,7 @@ export default { plugins: [spicetify({ type: "theme", copy: false, apply: false 
         previousInjectCss: "0",
       }),
     );
-    writeFileSync(legacyExtPath, "// stale legacy theme hmr");
+    writeFileSync(legacyExtPath, `${HMR_LOADER_MARKER}\n// stale legacy theme hmr`);
     state.currentTheme = "ocean-theme";
     state.injectThemeJs = "0";
     state.injectCss = "0";

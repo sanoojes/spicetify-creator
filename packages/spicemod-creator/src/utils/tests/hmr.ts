@@ -50,6 +50,12 @@ vi.mock("@/utils/spicetify", () => ({
 
     const [, key, value] = args;
     if (value === undefined) {
+      if (key === "current_theme") {
+        return { status: 0, stdout: `${spiceState.currentTheme}\n`, stderr: "" };
+      }
+      if (key === "color_scheme") {
+        return { status: 0, stdout: `${spiceState.colorScheme}\n`, stderr: "" };
+      }
       return { status: 0, stdout: "", stderr: "" };
     }
 
@@ -75,6 +81,8 @@ vi.mock("@/utils/spicetify", () => ({
 
 import {
   cleanupHmrCustomApp,
+  cleanupHmrExtension,
+  cleanupHmrTheme,
   deferHmrRestart,
   findHmrExtensions,
   findMarkedHmrCustomApps,
@@ -82,12 +90,14 @@ import {
   flushPendingHmrRestart,
   getHmrExtensionName,
   getHmrThemeId,
+  getPendingHmrToken,
   HMR_MARKER_FILE,
   injectHMRCustomApp,
   injectHMRExtension,
   injectHMRTheme,
   reconcileHmrInjection,
 } from "@/utils/hmr";
+import { HMR_LOADER_MARKER } from "@/utils/path";
 
 const tempDirs: string[] = [];
 let prevSpicetifySkip: string | undefined;
@@ -300,20 +310,24 @@ describe("utils/hmr", () => {
 
     const extDir = join(spiceState.userdataDir, "Extensions");
     mkdirSync(extDir, { recursive: true });
-    writeFileSync(join(extDir, "sc-my-ext.js"), "");
-    writeFileSync(join(extDir, "sc-my-ext-54322.js"), "");
-    writeFileSync(join(extDir, "sc-other.js"), "");
+    writeFileSync(join(extDir, "sc-my-ext.js"), `${HMR_LOADER_MARKER}\n// ext`);
+    writeFileSync(join(extDir, "sc-my-ext-54322.js"), `${HMR_LOADER_MARKER}\n// ext port`);
+    writeFileSync(join(extDir, "sc-other.js"), `${HMR_LOADER_MARKER}\n// other`);
+    writeFileSync(join(extDir, "sc-user-custom.js"), "// user extension without marker");
     writeFileSync(join(extDir, "unrelated.js"), "");
 
-    expect(findHmrExtensions(new Set(["sc-my-ext.js"]), "my-ext").sort()).toEqual([
-      "sc-my-ext-54322.js",
-      "sc-my-ext.js",
-    ]);
-    expect(findHmrExtensions(new Set(), undefined).sort()).toEqual([
+    expect(
+      findHmrExtensions(new Set(["sc-my-ext.js", "sc-user-custom.js"]), "my-ext").sort(),
+    ).toEqual(["sc-my-ext-54322.js", "sc-my-ext.js"]);
+    expect(findHmrExtensions(new Set(["sc-user-custom.js"]), undefined).sort()).toEqual([
       "sc-my-ext-54322.js",
       "sc-my-ext.js",
       "sc-other.js",
     ]);
+
+    // cleanupHmrExtension must never delete unrelated sc-*.js files lacking the marker
+    cleanupHmrExtension("sc-user-custom.js", { apply: false, removeConfig: true });
+    expect(existsSync(join(extDir, "sc-user-custom.js"))).toBe(true);
 
     const appsDir = join(spiceState.userdataDir, "CustomApps");
     mkdirSync(join(appsDir, "my-app"), { recursive: true });
@@ -503,5 +517,116 @@ describe("utils/hmr", () => {
       /Backup files directory is missing/,
     );
     expect(readFileSync(join(appDir, "index.js"), "utf8")).toBe("// keep-me");
+  });
+
+  it("writes nested subfiles and multiple flat subfiles_extension loaders for custom-app HMR", async () => {
+    const projectRoot = makeTempDir("sc-app-multi-hmr-");
+    mkdirSync(join(projectRoot, "src/components"), { recursive: true });
+    mkdirSync(join(projectRoot, "src/ext-a"), { recursive: true });
+    mkdirSync(join(projectRoot, "src/ext-b"), { recursive: true });
+    const appEntry = join(projectRoot, "src/app.tsx");
+    const subEntry = join(projectRoot, "src/components/Helper.ts");
+    const extA = join(projectRoot, "src/ext-a/startup.ts");
+    const extB = join(projectRoot, "src/ext-b/startup.ts");
+    const icon = join(projectRoot, "src/icon.svg");
+    writeFileSync(appEntry, "export default () => null;");
+    writeFileSync(subEntry, "globalThis.__sub = true;");
+    writeFileSync(extA, "console.log('a');");
+    writeFileSync(extB, "console.log('b');");
+    writeFileSync(icon, "<svg />");
+
+    const config: ResolvedSpicetifyConfig = {
+      type: "custom-app",
+      name: "multi-hmr-app",
+      format: "esm",
+      entry: {
+        app: appEntry,
+        subfiles: [subEntry],
+        extension: [extA, extB],
+      },
+      icon: { default: icon },
+      react: true,
+      externals: {},
+      copy: true,
+      apply: false,
+      serverConfig: {},
+    };
+
+    const session = await reconcileHmrInjection(
+      "http://localhost:54321",
+      config,
+      54321,
+      projectRoot,
+    );
+    const appDir = join(spiceState.userdataDir, "CustomApps", "multi-hmr-app");
+    const manifest = JSON.parse(readFileSync(join(appDir, "manifest.json"), "utf8"));
+    expect(manifest.subfiles).toEqual(["src/components/Helper.js"]);
+    expect(manifest.subfiles_extension).toEqual(["startup.js", "startup-2.js"]);
+    expect(existsSync(join(appDir, "src/components/Helper.js"))).toBe(true);
+    expect(existsSync(join(appDir, "startup.js"))).toBe(true);
+    expect(existsSync(join(appDir, "startup-2.js"))).toBe(true);
+    expect(readFileSync(join(appDir, "src/components/Helper.js"), "utf8")).toContain(
+      "http://localhost:54321/src/components/Helper.ts",
+    );
+    expect(readFileSync(join(appDir, "startup.js"), "utf8")).toContain(
+      "http://localhost:54321/src/ext-a/startup.ts",
+    );
+    expect(readFileSync(join(appDir, "startup-2.js"), "utf8")).toContain(
+      "http://localhost:54321/src/ext-b/startup.ts",
+    );
+
+    session.cleanup();
+    expect(existsSync(appDir)).toBe(false);
+  });
+
+  it("does not overwrite current_theme if user switched themes mid-session", async () => {
+    const { projectRoot, config } = createThemeTestFixture("sc-theme-switch-", {
+      colorScheme: "Base",
+    });
+    spiceState.currentTheme = "Comfy";
+    spiceState.colorScheme = "Comfy-Dark";
+
+    const cleanup = await injectHMRTheme("http://localhost:54321", config, 54321, projectRoot);
+    expect(spiceState.currentTheme).toBe("my-theme");
+
+    // Simulate user switching themes while dev server is active
+    spiceState.currentTheme = "Catppuccin";
+    spiceState.colorScheme = "Mocha";
+
+    cleanup();
+    expect(spiceState.currentTheme).toBe("Catppuccin");
+    expect(spiceState.colorScheme).toBe("Mocha");
+  });
+
+  it("preserves session token across deferred restarts and guards traversal IDs", async () => {
+    const { projectRoot, config } = createCustomAppTestFixture("sc-app-token-");
+    const session1 = await reconcileHmrInjection(
+      "http://localhost:54321",
+      config,
+      54321,
+      projectRoot,
+      "0123456789abcdef0123456789abcdef",
+    );
+    expect(session1.token).toBe("0123456789abcdef0123456789abcdef");
+
+    deferHmrRestart(projectRoot, session1);
+    expect(getPendingHmrToken(projectRoot)).toBe("0123456789abcdef0123456789abcdef");
+
+    const session2 = await reconcileHmrInjection(
+      "http://localhost:54321",
+      config,
+      54321,
+      projectRoot,
+    );
+    expect(session2).toBe(session1);
+    session2.cleanup();
+
+    expect(() => cleanupHmrCustomApp("../evil", { apply: false })).toThrow(
+      /Invalid directory name/,
+    );
+    expect(() => cleanupHmrTheme("../evil", { apply: false })).toThrow(/Invalid directory name/);
+    expect(() => cleanupHmrExtension("../evil.js", { apply: false })).toThrow(
+      /Invalid directory name/,
+    );
   });
 });

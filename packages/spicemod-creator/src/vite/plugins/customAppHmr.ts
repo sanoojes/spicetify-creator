@@ -8,7 +8,8 @@ const VIRTUAL_CUSTOM_APP_ID = "virtual:spicemod-custom-app";
 const RESOLVED_VIRTUAL_CUSTOM_APP_ID = `\0${VIRTUAL_CUSTOM_APP_ID}`;
 export const VIRTUAL_CUSTOM_APP_BROWSER_PATH = "/@spicemod/custom-app.js";
 
-const RESOLVE_CUSTOM_APP_RE = /^(?:virtual:spicemod-custom-app|\/@spicemod\/custom-app\.js)$/;
+const RESOLVE_CUSTOM_APP_RE =
+  /^(?:virtual:spicemod-custom-app|\/@spicemod\/custom-app\.js)(?:\?.*)?$/;
 const LOAD_CUSTOM_APP_RE = /^\0virtual:spicemod-custom-app$/;
 
 export function createCustomAppRenderFooter(globalName: string): string {

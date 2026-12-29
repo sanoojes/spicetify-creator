@@ -59,8 +59,9 @@ Unlike extensions, Spicetify loads custom apps in three parts:
 
 - `index.js` always compiles as an IIFE bundle exposing `var render = () => Spicetify.React.createElement(...)` from your `default` or `render` export, regardless of the `format` option.
 - Styles and CSS Modules imported by `entry.app` emit to `style.css`.
-- `manifest.json` embeds the UTF-8 contents of `icon.default` as `"icon"`, uses `icon.active` for `"active-icon"` (falling back to `"icon"` when omitted), sets `"subfiles": []`, and populates `"subfiles_extension"`.
-- If `entry.extension` exists, `vite build` bundles `extension.mjs` (or `extension.js` when `format: "cjs"`) with any imported CSS injected into `<head>` via a `<style>` tag, and sets `"subfiles_extension"` to `["extension.<ext>"]`. Without an extension entry, `"subfiles_extension"` is `[]`.
+- `manifest.json` embeds the UTF-8 contents of `icon.default` as `"icon"`, uses `icon.active` for `"active-icon"` (falling back to `"icon"` when omitted), populates `"subfiles"` from optional `entry.subfiles`, and populates `"subfiles_extension"` from optional `entry.extension`.
+- If `entry.extension` is a single string, `vite build` bundles `extension.mjs` (or `extension.js` when `format: "cjs"`) with any imported CSS injected into `<head>` via a `<style>` tag. If `entry.extension` is an array (`string[]`), each entry emits as `<slug>.<ext>` at the `dist/` root (uniquely suffixed on collision). Without an extension entry, `"subfiles_extension"` is `[]`.
+- If `entry.subfiles` is set (`string[]`), each entry emits as an IIFE `.js` file preserving its relative path inside the project root (e.g. `src/subfiles/Banner.ts` → `dist/src/subfiles/Banner.js`, or `subfiles/<slug>.js` if outside root), with any imported CSS injected into `<head>` via a `<style>` tag. Without `subfiles`, `"subfiles"` is `[]`.
 
 ## Entry & Icon Resolution
 
@@ -68,12 +69,13 @@ When `entry` or `icon` are omitted in `spicetify({ type: "custom-app" })`, the p
 
 | File                                  | Required | Search Globs                                                   |
 | ------------------------------------- | -------- | -------------------------------------------------------------- |
-| App entry (`entry.app`)               | Yes      | `{,src/}{app,index}.{ts,tsx,js,jsx,mts,mjs,cts,cjs}`           |
+| App entry (`entry.app`)               | Yes      | `src/{app,index}.{ts,tsx,js,jsx,mts,mjs,cts,cjs}`              |
 | Default icon (`icon.default`)         | Yes      | `{,src/}{,icons/,assets/}{icon,logo}.svg`                      |
 | Active icon (`icon.active`)           | No       | `{,src/}{,icons/,assets/}{icon-active,logo-active}.svg`        |
 | Startup extension (`entry.extension`) | No       | `{,src/}extension/{app,index}.{ts,tsx,js,jsx,mts,mjs,cts,cjs}` |
+| Route subfiles (`entry.subfiles`)     | No       | Explicit only (no auto-detection)                              |
 
-You can override any of these paths explicitly in `vite.config.ts`:
+You can override any of these paths explicitly in `vite.config.ts`, including multiple startup extensions and route subfiles:
 
 ```ts title="vite.config.ts"
 import { defineConfig } from "vite";
@@ -85,7 +87,8 @@ export default defineConfig({
       type: "custom-app",
       entry: {
         app: "src/app.tsx",
-        extension: "src/extension/index.tsx",
+        extension: ["src/extensions/startup-a.ts", "src/extensions/startup-b.ts"],
+        subfiles: ["src/subfiles/Banner.ts", "src/subfiles/Counter.ts"],
       },
       icon: {
         default: "src/icon.svg",
@@ -106,11 +109,9 @@ Export your root React component as `default` (or `render`). Both `vite dev` and
 ```tsx title="src/app.tsx"
 import styles from "#/css/app.module.css";
 
-const App: React.FC = () => {
+export default function App() {
   return <div className={styles.container}>My Custom App</div>;
-};
-
-export default App;
+}
 ```
 
   </TabItem>
@@ -243,7 +244,9 @@ A production `vite build` emits the following files into `dist/`:
 - dist/
   - index.js
   - style.css (when `entry.app` imports styles)
-  - extension.mjs (or `extension.js` when `format: "cjs"`, if `entry.extension` exists)
+  - extension.mjs (or `extension.js` for `format: "cjs"`, single `entry.extension`)
+  - `<slug>.mjs` / `<slug>.js` (multiple `entry.extension: string[]`, flattened at root)
+  - `<relative-path>.js` (optional `entry.subfiles`, always IIFE `.js`, preserving path under project root)
   - manifest.json
 
 </FileTree>

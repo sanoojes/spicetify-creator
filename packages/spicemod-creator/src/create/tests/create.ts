@@ -59,9 +59,14 @@ describe("create/package", () => {
     expect(pkg.devDependencies?.["@spicemod/creator"]).toBe(`^${version}`);
     expect(pkg.devDependencies?.typescript).toBe("^6");
     expect(pkg.devDependencies?.["@types/bun"]).toBeDefined();
+    expect(pkg.devDependencies?.["@types/node"]).toBeDefined();
+    expect(pkg.scripts?.typecheck).toBe("tsc -b --noEmit");
     expect(pkg.peerDependencies).toBeUndefined();
     expect(pkg.scripts?.preview).toBe("sc preview --build");
     expect(pkg.scripts?.["preview:clear"]).toBe("sc preview --clear");
+
+    const oxlintPkg = createPackageJSON(baseOptions({ linter: "oxlint" }));
+    expect(oxlintPkg.devDependencies?.oxlint).toBe("^1.97.0");
   });
 
   it("assigns eslint dependencies accurately for ts/js and react/vanilla", () => {
@@ -98,8 +103,20 @@ describe("create/package", () => {
   it("validates package names", () => {
     expect(validateProjectName("valid-name")).toBeUndefined();
     expect(validateProjectName("@scope/pkg-name")).toBeUndefined();
+    expect(validateProjectName("@scope/my-app")).toBeUndefined();
     expect(validateProjectName("")).toBe("Project name is required");
+    expect(validateProjectName("   ")).toBe("Project name is required");
     expect(validateProjectName("Invalid Name")).toMatch(/Invalid project name/);
+    expect(validateProjectName("foo*bar")).toMatch(/Invalid project name/);
+    expect(validateProjectName("@scope/pkg*name")).toMatch(/Invalid project name/);
+    expect(validateProjectName("a".repeat(215))).toMatch(/at most 214/);
+    expect(validateProjectName("node_modules")).toMatch(/reserved/);
+    expect(validateProjectName("favicon.ico")).toMatch(/reserved/);
+    expect(validateProjectName("fs")).toMatch(/reserved/);
+    expect(validateProjectName(".hidden")).toMatch(/Invalid project name/);
+    expect(validateProjectName("_private")).toMatch(/Invalid project name/);
+    expect(validateProjectName("@scope/.hidden")).toMatch(/Invalid project name/);
+    expect(validateProjectName("@scope/_private")).toMatch(/Invalid project name/);
   });
 });
 

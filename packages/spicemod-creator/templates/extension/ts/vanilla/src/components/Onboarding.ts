@@ -1,4 +1,4 @@
-export function initOnboarding(projectName: string): void {
+export function initOnboarding(projectName: string): () => void {
   const overlay = document.createElement("div");
   overlay.className = "sc-onboarding-overlay";
 
@@ -33,4 +33,6 @@ export function initOnboarding(projectName: string): void {
   overlay.querySelector("[data-dismiss]")?.addEventListener("click", dismiss);
 
   document.body.prepend(overlay);
+
+  return dismiss;
 }

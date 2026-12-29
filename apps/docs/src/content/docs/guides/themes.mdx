@@ -11,8 +11,8 @@ Themes output a script (`theme.mjs` or `theme.js`), a stylesheet (`user.css`), a
 
 When `entry` or `schemes` are omitted in `spicetify({ type: "theme" })`, `@spicemod/creator` resolves:
 
-- `entry.js`: first match in `{,src/}{app,index}.{ts,tsx,js,jsx,mts,mjs,cts,cjs}` and `{,src/}extension/{app,index}.{ts,tsx,js,jsx,mts,mjs,cts,cjs}`
-- `entry.css`: first match in `{,src/}{,styles/,css/}app.{css,scss,sass,less,styl,stylus,pcss,postcss}`
+- `entry.js`: first match in `src/{app,index}.{ts,tsx,js,jsx,mts,mjs,cts,cjs}` or `{,src/}extension/{app,index}.{ts,tsx,js,jsx,mts,mjs,cts,cjs}`
+- `entry.css`: first match in `{,src/}{,styles/,css/}app.{css,scss,sass,less,styl,stylus,pcss,postcss}` (install `sass-embedded` when using `.scss`/`.sass`)
 - `schemes`: first match in `{,src/,theme/,styles/}{color,schemes}.ini`
 
 Or configure entries, `schemes`, and an initial `colorScheme` explicitly:

@@ -1,9 +1,5 @@
-import path from "node:path";
-
 import pc from "picocolors";
 export { pc };
-
-export const normalizePosix = (dir: string) => path.posix.normalize(dir.replace(/\\/g, "/"));
 
 export function urlSlugify(text: string) {
   return text

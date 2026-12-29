@@ -32,6 +32,7 @@ class Logger {
   }
 
   greeting(msg: string = "") {
+    if (env.quiet) return;
     const label = pc.bgBlue(pc.black(` ${name.toUpperCase()} `));
     console.log(`${label} ${pc.dim(`v${version}`)} ${msg}`);
   }
@@ -84,7 +85,7 @@ class Logger {
   }
 
   clear() {
-    if (!process.stdout.isTTY || env.CI || env.noClear) return;
+    if (env.quiet || !process.stdout.isTTY || env.CI || env.noClear) return;
     if (this.isDev) {
       this.log("clear skipped");
       return;

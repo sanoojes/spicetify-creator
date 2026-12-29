@@ -19,6 +19,7 @@ const OptionsSchema = v.strictObject({
   name: v.optional(v.string()),
   yes: v.optional(v.boolean()),
   input: v.optional(v.boolean()),
+  force: v.optional(v.boolean()),
   install: v.boolean(),
   git: v.boolean(),
   dirCheck: v.boolean(),
@@ -47,12 +48,25 @@ const packageManagerOption = new Option(
   "Package manager to use",
 ).choices(packageManagers);
 
+function getMissingNonInteractiveFlags(path: Path, options: CreateOptions): string[] {
+  const missing: string[] = [];
+  if (!path) missing.push("[path]");
+  if (!options.name) missing.push("--name");
+  if (!options.type) missing.push("--type");
+  if (options.type !== "custom-app" && !options.framework) missing.push("--framework");
+  if (!options.language) missing.push("--language");
+  if (!options.linter) missing.push("--linter");
+  if (!options.packageManager) missing.push("--package-manager");
+  return missing;
+}
+
 export const create = new Command("create")
   .description("Scaffolds a new spicetify project")
   .argument("[path]", "Where the project will be created")
   .option("-n, --name <name>", "Package name for the project")
   .option("-y, --yes", "Accept defaults without prompting")
-  .option("--no-input", "Disable interactive prompts (requires --yes)")
+  .option("--no-input", "Disable interactive prompts (requires --yes or all required flags)")
+  .option("-f, --force", "Allow overwriting files in a non-empty target directory")
   .addOption(typeOption)
   .addOption(langOption)
   .addOption(frameworkOption)
@@ -75,29 +89,40 @@ Docs: ${DOCS_LINK}getting-started/`,
     try {
       const cwd = safeParse(PathSchema, path);
       const options = safeParse(OptionsSchema, opts);
+      const isNonInteractive = !process.stdin.isTTY || options.input === false;
 
-      if ((!process.stdin.isTTY || options.input === false) && !options.yes) {
-        console.error(
-          pc.red(
-            "Interactive prompts are disabled in non-TTY / --no-input mode. Pass -y, --yes to accept defaults (see `sc create --help`).",
-          ),
-        );
-        process.exitCode = 1;
-        return;
+      if (isNonInteractive && !options.yes) {
+        const missing = getMissingNonInteractiveFlags(cwd, options);
+        if (missing.length > 0) {
+          console.error(
+            pc.red(
+              `Interactive prompts are disabled in non-TTY / --no-input mode. Missing required options: ${missing.join(", ")}. Supply them or pass -y, --yes to accept defaults (see \`sc create --help\`).`,
+            ),
+          );
+          process.exitCode = 1;
+          return;
+        }
       }
 
       const { createProject } = await import("@/create");
+      const { env } = await import("@/env");
+      const p = await import("@clack/prompts");
+      let created = false;
 
       await runCommand(
         async () => {
-          await createProject(cwd, options);
+          created = await createProject(cwd, options);
         },
         {
-          outro: true,
+          outro: false,
           message: (cmdOpts) =>
             `Welcome to ${cmdOpts.name} CLI ${pc.gray(`(v${cmdOpts.version})`)}`,
         },
       );
+
+      if (created && !env.quiet) {
+        p.outro("You're all set!");
+      }
     } catch (error) {
       logger.error(
         `\nAn unexpected error occurred: ${error instanceof Error ? error.message : String(error)}`,

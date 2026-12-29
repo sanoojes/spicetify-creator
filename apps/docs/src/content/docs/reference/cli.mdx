@@ -13,22 +13,25 @@ Global flags: `-V, --version`, `-h, --help`, `-d, --debug`, `-v, --verbose`, `-q
 
 <Badge text="Alias: sc init [path]" variant="note" />
 
-Scaffolds a new Spicetify project. With `-y, --yes`, defaults are `./`, `extension`, `react`, `ts`, `oxlint`, detected package manager, `git init`, dependency install, and slugified folder name. Non-TTY stdin or `--no-input` requires `-y, --yes`.
+Alias: `sc init [path]`
 
-| Flag                             | Description                                           | Choices                             |
-| -------------------------------- | ----------------------------------------------------- | ----------------------------------- |
-| `[path]`                         | Target directory (optional)                           | Any path                            |
-| `-n, --name <name>`              | Package name (lowercase, URL-friendly)                | String                              |
-| `-y, --yes`                      | Accept defaults without prompts                       | Boolean                             |
-| `--no-input`                     | Disable interactive prompts (requires `-y, --yes`)    | Boolean                             |
-| `-t, --type <name>`              | Project template type                                 | `extension`, `theme`, `custom-app`  |
-| `--language <lang>`              | Source language                                       | `ts`, `js`                          |
-| `--framework <name>`             | UI framework (`vanilla` unavailable for `custom-app`) | `react`, `vanilla`                  |
-| `--linter <name>`                | Linter/formatter config                               | `biome`, `eslint`, `oxlint`, `none` |
-| `--pm, --package-manager <name>` | Package manager for install and instructions          | `npm`, `pnpm`, `yarn`, `bun`        |
-| `--no-git`                       | Skip `git init`                                       | Boolean                             |
-| `--no-install`                   | Skip installing dependencies                          | Boolean                             |
-| `--no-dir-check`                 | Skip prompt if target folder is non-empty             | Boolean                             |
+Scaffolds a new Spicetify project. With `-y, --yes`, defaults are `./`, `extension`, `react`, `ts`, `oxlint`, detected package manager, `git init`, dependency install, and slugified folder name. Non-TTY stdin or `--no-input` requires `-y, --yes` unless all required options are supplied explicitly. Non-empty directories require `--force` in non-interactive mode.
+
+| Flag                             | Description                                               | Choices                             |
+| -------------------------------- | --------------------------------------------------------- | ----------------------------------- |
+| `[path]`                         | Target directory (optional)                               | Any path                            |
+| `-n, --name <name>`              | Package name (lowercase, URL-friendly; max 214 chars)     | String                              |
+| `-y, --yes`                      | Accept defaults without prompts                           | Boolean                             |
+| `--force`                        | Allow scaffolding into a non-empty directory with `--yes` | Boolean                             |
+| `--no-input`                     | Disable interactive prompts                               | Boolean                             |
+| `-t, --type <name>`              | Project template type                                     | `extension`, `theme`, `custom-app`  |
+| `--language <lang>`              | Source language                                           | `ts`, `js`                          |
+| `--framework <name>`             | UI framework (`vanilla` unavailable for `custom-app`)     | `react`, `vanilla`                  |
+| `--linter <name>`                | Linter/formatter config                                   | `biome`, `eslint`, `oxlint`, `none` |
+| `--pm, --package-manager <name>` | Package manager for install and instructions              | `npm`, `pnpm`, `yarn`, `bun`        |
+| `--no-git`                       | Skip `git init`                                           | Boolean                             |
+| `--no-install`                   | Skip installing dependencies                              | Boolean                             |
+| `--no-dir-check`                 | Skip prompt if target folder is non-empty                 | Boolean                             |
 
 ## `sc update-types`
 
@@ -40,7 +43,9 @@ Sets exit code `1` if downloading fails.
 
 <Badge text="Alias: sc clean-spice" variant="note" />
 
-Removes temporary HMR artifacts (extension helpers, theme dev loaders, and custom-app dev loaders) from Spicetify config and runs `spicetify apply` when artifacts are found.
+Alias: `sc clean-spice`
+
+Removes temporary HMR artifacts (extension helpers marked with `// @sc-hmr-loader`, theme dev loaders, and custom-app dev loaders) from Spicetify config and runs `spicetify apply` when artifacts are found. Unrelated `sc-*.js` extensions without the marker are left untouched.
 
 Without `--all`, must be run in a project root with `vite.config` (removes that project's helper extension `sc-<appname>[-<port>].js`, theme dev loader `<slug>[-<port>]`, or custom-app dev loader `<slug>[-<port>]`).
 
@@ -52,26 +57,26 @@ Without `--all`, must be run in a project root with `vite.config` (removes that 
 
 Generates or validates the Spicetify Marketplace `manifest.json` in the repository root using your `vite.config` (when present), `package.json`, and project assets.
 
-| Flag                   | Description                                                                                        |
-| ---------------------- | -------------------------------------------------------------------------------------------------- |
-| `-c, --check`          | Validate an existing `manifest.json` schema and referenced local files without writing             |
-| `--collect`            | Collect workspace `marketplace.manifest.json` fragments into sorted root `manifest.json` (CI-safe) |
-| `--out-dir <dir>`      | Build output directory to scan for fragments when using `--collect` (default: `dist`)              |
-| `-f, --file <path>`    | Target `manifest.json` path (defaults to `<repoRoot>/manifest.json`)                               |
-| `-t, --type <name>`    | Project type (`extension`, `theme`, `custom-app`); overrides `vite.config` when set                |
-| `--name <name>`        | Override Marketplace entry name                                                                    |
-| `--description <text>` | Override Marketplace description                                                                   |
-| `--preview <path>`     | Override preview image path or URL                                                                 |
-| `--main <path>`        | Override extension main `.js` path or URL                                                          |
-| `--usercss <path>`     | Override theme `user.css` path or URL                                                              |
-| `--schemes <path>`     | Override theme `color.ini` path or URL                                                             |
-| `--readme <path>`      | Override README path or URL                                                                        |
-| `--branch [name]`      | Set branch name (auto-detects current Git branch when passed without value)                        |
-| `--tag <tags...>`      | Tags to show along with the Marketplace card                                                       |
-| `--include <urls...>`  | Extension URLs to include with a theme                                                             |
-| `--base-url <url>`     | Hosted base URL (e.g. GitHub Pages `/spice` subpath) for built files                               |
-| `--merge`              | Merge into existing `manifest.json` as an array entry                                              |
-| `--dry-run`            | Print generated `manifest.json` to `stdout` without writing (warnings go to `stderr`)              |
+| Flag                   | Description                                                                                                                  |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `-c, --check`          | Validate an existing `manifest.json` schema and referenced local files without writing (`https://` required for remote URLs) |
+| `--collect`            | Collect workspace `marketplace.manifest.json` fragments into sorted root `manifest.json` (CI-safe)                           |
+| `--out-dir <dir>`      | Build output directory to scan for fragments when using `--collect` (default: `dist`)                                        |
+| `-f, --file <path>`    | Target `manifest.json` path (defaults to `<repoRoot>/manifest.json`)                                                         |
+| `-t, --type <name>`    | Project type (`extension`, `theme`, `custom-app`); overrides `vite.config` when set                                          |
+| `--name <name>`        | Override Marketplace entry name                                                                                              |
+| `--description <text>` | Override Marketplace description                                                                                             |
+| `--preview <path>`     | Override preview image path or URL                                                                                           |
+| `--main <path>`        | Override extension main `.js` path or URL                                                                                    |
+| `--usercss <path>`     | Override theme `user.css` path or URL                                                                                        |
+| `--schemes <path>`     | Override theme `color.ini` path or URL                                                                                       |
+| `--readme <path>`      | Override README path or URL                                                                                                  |
+| `--branch [name]`      | Set branch name (auto-detects current Git branch when passed without value)                                                  |
+| `--tag <tags...>`      | Tags to show along with the Marketplace card                                                                                 |
+| `--include <urls...>`  | Extension URLs to include with a theme                                                                                       |
+| `--base-url <url>`     | Hosted base URL (e.g. GitHub Pages `/spice` subpath) for built files                                                         |
+| `--merge`              | Merge into existing `manifest.json` as an array entry                                                                        |
+| `--dry-run`            | Print generated `manifest.json` to `stdout` without writing (warnings go to `stderr`)                                        |
 
 ## `sc preview [root]`
 

@@ -4,6 +4,7 @@ import * as v from "valibot";
 import { CHECK, CROSS, DOCS_LINK } from "@/constants";
 import { env } from "@/env";
 import { pc, urlSlugify } from "@/utils/common";
+import { HMR_LOADER_MARKER } from "@/utils/path";
 import { safeParse } from "@/utils/schema";
 import { formatSpicetifyError } from "@/utils/spicetify/backupState";
 import { resolveViteSpicetifyProject } from "@/utils/vite-config";
@@ -140,7 +141,7 @@ export async function runCleanSpicetify(opts: CleanSpicetifyOptions = {}): Promi
 
   const allNames = [...artifacts.extensions, ...artifacts.customApps, ...artifacts.themes];
   if (allNames.length === 0) {
-    log(pc.blue("No HMR artifacts found to clean."));
+    log(pc.blue(`No marked HMR artifacts (${HMR_LOADER_MARKER}) found to clean.`));
     return;
   }
 
@@ -167,7 +168,7 @@ export async function runCleanSpicetify(opts: CleanSpicetifyOptions = {}): Promi
 
 export const cleanSpicetify = new Command("clean-spicetify")
   .description(
-    "Remove HMR extensions, themes, and custom apps added by Spicemod Creator from Spicetify",
+    `Remove marked HMR (${HMR_LOADER_MARKER}) extensions, themes, and custom apps added by Spicemod Creator from Spicetify`,
   )
   .option("-a, --all", "Clean all possible HMR artifacts")
   .addHelpText(

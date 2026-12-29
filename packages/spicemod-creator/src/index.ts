@@ -1,5 +1,9 @@
+export type { ResolvedSpicetifyConfig } from "@/config/schema";
 export {
+  collectWorkspaceManifestFragments,
+  composeManifestDocument,
   generateMarketplaceManifest,
+  MARKETPLACE_FRAGMENT_FILE,
   resolveMarketplaceEntry,
   validateMarketplaceManifestFile,
 } from "@/marketplace";

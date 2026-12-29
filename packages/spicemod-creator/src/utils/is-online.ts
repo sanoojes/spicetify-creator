@@ -39,7 +39,7 @@ async function getProxy(): Promise<string | undefined> {
 
 export async function getOnline(): Promise<boolean> {
   try {
-    await lookup("registry.yarnpkg.com");
+    await lookup("registry.npmjs.org");
     return true;
   } catch {
     // Fall through to proxy check

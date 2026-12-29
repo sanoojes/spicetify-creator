@@ -18,6 +18,16 @@ export default defineConfig([
       },
       globals: { ...globals.browser, Spicetify: "readonly" },
     },
+    settings: {
+      react: {
+        version: "18.3",
+      },
+    },
+    rules: {
+      ...react.configs.flat.recommended.rules,
+      ...react.configs.flat["jsx-runtime"].rules,
+      "react/prop-types": "off",
+    },
   },
   {
     files: ["**/*.css"],

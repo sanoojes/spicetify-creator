@@ -5,7 +5,11 @@ import * as v from "valibot";
 
 import { templateTypes } from "@/choices";
 import { getEnName, resolveSpicetifyConfig } from "@/config";
-import type { ResolvedSpicetifyConfig, SpicetifyType } from "@/config/schema";
+import type {
+  ResolvedSpicetifyConfig,
+  SpicetifyPluginOptions,
+  SpicetifyType,
+} from "@/config/schema";
 import { CHECK, CROSS, DOCS_LINK, WARN } from "@/constants";
 import { env } from "@/env";
 import {
@@ -14,8 +18,9 @@ import {
   resolveRepoRoot,
   validateMarketplaceManifestFile,
 } from "@/marketplace";
-import { normalizePosix, pc } from "@/utils/common";
+import { pc } from "@/utils/common";
 import { logger } from "@/utils/logger";
+import { normalizePosix } from "@/utils/path";
 import { safeParse } from "@/utils/schema";
 import { resolveViteSpicetifyProject } from "@/utils/vite-config";
 
@@ -46,7 +51,26 @@ const ManifestCliOptionsSchema = v.object({
   baseUrl: v.optional(v.string()),
 });
 
-async function resolveProjectConfig(
+function buildTypeOverrideConfig(
+  meta: ResolvedSpicetifyConfig,
+  explicitType: SpicetifyType,
+): SpicetifyPluginOptions {
+  return {
+    name: explicitType === "custom-app" ? meta.name : getEnName(meta.name),
+    outDir: meta.outDir,
+    format: meta.format,
+    react: meta.react,
+    externals: meta.externals,
+    copy: meta.copy,
+    apply: meta.apply,
+    verbose: meta.verbose,
+    serverConfig: meta.serverConfig,
+    marketplace: meta.marketplace,
+    type: explicitType,
+  };
+}
+
+export async function resolveManifestProjectConfig(
   cwd: string,
   explicitType?: SpicetifyType,
 ): Promise<ResolvedSpicetifyConfig> {
@@ -58,13 +82,7 @@ async function resolveProjectConfig(
   if (!explicitType || explicitType === meta.type) {
     return meta;
   }
-  return resolveSpicetifyConfig(cwd, {
-    name: explicitType === "custom-app" ? meta.name : getEnName(meta.name),
-    outDir: meta.outDir,
-    format: meta.format,
-    marketplace: meta.marketplace,
-    type: explicitType,
-  });
+  return resolveSpicetifyConfig(cwd, buildTypeOverrideConfig(meta, explicitType));
 }
 
 type ManifestCliOptions = v.InferOutput<typeof ManifestCliOptionsSchema>;
@@ -151,6 +169,110 @@ function runManifestCheck(cwd: string, repoRoot: string, file?: string): void {
   }
 }
 
+function getManifestFlagConflict(opts: ManifestCliOptions): string | undefined {
+  if (!opts.check) return undefined;
+  const conflicts: string[] = [];
+  if (opts.collect) conflicts.push("--collect");
+  if (opts.dryRun) conflicts.push("--dry-run");
+  if (opts.merge) conflicts.push("--merge");
+  if (conflicts.length === 0) return undefined;
+  return `--check cannot be combined with ${conflicts.join(", ")}.`;
+}
+
+function runManifestCollect(cwd: string, repoRoot: string, opts: ManifestCliOptions): void {
+  const outFileAbs = opts.file ? resolve(cwd, opts.file) : resolve(repoRoot, "manifest.json");
+  const collected = collectWorkspaceManifestFragments({
+    repoRoot,
+    outFileAbs,
+    outDir: opts.outDir,
+    write: !opts.dryRun,
+  });
+
+  if (
+    reportManifestDiagnostics(
+      collected.warnings,
+      collected.errors,
+      collected.errors.length > 0 || !collected.content,
+      "Failed to collect Marketplace manifest fragments:",
+    )
+  ) {
+    return;
+  }
+
+  if (opts.dryRun) {
+    console.log(collected.content);
+    return;
+  }
+
+  if (!env.quiet) {
+    const relOut = normalizePosix(relative(cwd, collected.outFileAbs)) || "manifest.json";
+    console.log(
+      pc.green(
+        `${CHECK} Collected ${collected.fragmentFiles.length} fragment(s) into ${pc.bold(relOut)}`,
+      ),
+    );
+  }
+}
+
+async function runManifestGenerate(cwd: string, opts: ManifestCliOptions): Promise<void> {
+  const baseConfig = await resolveManifestProjectConfig(cwd, opts.type);
+  const mergedConfig = mergeCliMarketplaceConfig(baseConfig, opts);
+  const result = generateMarketplaceManifest({
+    config: mergedConfig,
+    viteRoot: cwd,
+    write: !opts.dryRun,
+  });
+
+  if (
+    reportManifestDiagnostics(
+      result.warnings,
+      result.errors,
+      result.errors.length > 0 || !result.content,
+      "Failed to generate Marketplace manifest:",
+    )
+  ) {
+    return;
+  }
+
+  if (opts.dryRun) {
+    console.log(result.content);
+    return;
+  }
+
+  if (!env.quiet) {
+    const relOut = normalizePosix(relative(cwd, result.outFileAbs)) || "manifest.json";
+    console.log(pc.green(`${CHECK} Generated Marketplace manifest at ${pc.bold(relOut)}`));
+    console.log(
+      pc.dim(`  Ensure your public GitHub repo has topic tag: ${TOPIC_BY_TYPE[mergedConfig.type]}`),
+    );
+  }
+}
+
+export async function runManifestAction(rawOpts: unknown): Promise<void> {
+  const opts = safeParse(ManifestCliOptionsSchema, rawOpts);
+  const conflict = getManifestFlagConflict(opts);
+  if (conflict) {
+    console.error(pc.red(`${CROSS} ${conflict}`));
+    process.exitCode = 1;
+    return;
+  }
+
+  const cwd = process.cwd();
+  const repoRoot = resolveRepoRoot(cwd);
+
+  if (opts.check) {
+    runManifestCheck(cwd, repoRoot, opts.file);
+    return;
+  }
+
+  if (opts.collect) {
+    runManifestCollect(cwd, repoRoot, opts);
+    return;
+  }
+
+  await runManifestGenerate(cwd, opts);
+}
+
 const typeOption = new Option(
   "-t, --type <name>",
   "Project type (overrides vite.config when set)",
@@ -192,84 +314,7 @@ Docs: ${DOCS_LINK}guides/publishing-to-marketplace/#cli-sc-manifest`,
   )
   .action(async (rawOpts) => {
     try {
-      const opts = safeParse(ManifestCliOptionsSchema, rawOpts);
-      const cwd = process.cwd();
-      const repoRoot = resolveRepoRoot(cwd);
-
-      if (opts.check) {
-        runManifestCheck(cwd, repoRoot, opts.file);
-        return;
-      }
-
-      if (opts.collect) {
-        const outFileAbs = opts.file ? resolve(cwd, opts.file) : resolve(repoRoot, "manifest.json");
-        const collected = collectWorkspaceManifestFragments({
-          repoRoot,
-          outFileAbs,
-          outDir: opts.outDir,
-          write: !opts.dryRun,
-        });
-
-        if (
-          reportManifestDiagnostics(
-            collected.warnings,
-            collected.errors,
-            collected.errors.length > 0 || !collected.content,
-            "Failed to collect Marketplace manifest fragments:",
-          )
-        ) {
-          return;
-        }
-
-        if (opts.dryRun) {
-          console.log(collected.content);
-          return;
-        }
-
-        if (!env.quiet) {
-          const relOut = normalizePosix(relative(cwd, collected.outFileAbs)) || "manifest.json";
-          console.log(
-            pc.green(
-              `${CHECK} Collected ${collected.fragmentFiles.length} fragment(s) into ${pc.bold(relOut)}`,
-            ),
-          );
-        }
-        return;
-      }
-
-      const baseConfig = await resolveProjectConfig(cwd, opts.type);
-      const mergedConfig = mergeCliMarketplaceConfig(baseConfig, opts);
-      const result = generateMarketplaceManifest({
-        config: mergedConfig,
-        viteRoot: cwd,
-        write: !opts.dryRun,
-      });
-
-      if (
-        reportManifestDiagnostics(
-          result.warnings,
-          result.errors,
-          result.errors.length > 0 || !result.content,
-          "Failed to generate Marketplace manifest:",
-        )
-      ) {
-        return;
-      }
-
-      if (opts.dryRun) {
-        console.log(result.content);
-        return;
-      }
-
-      if (!env.quiet) {
-        const relOut = normalizePosix(relative(cwd, result.outFileAbs)) || "manifest.json";
-        console.log(pc.green(`${CHECK} Generated Marketplace manifest at ${pc.bold(relOut)}`));
-        console.log(
-          pc.dim(
-            `  Ensure your public GitHub repo has topic tag: ${TOPIC_BY_TYPE[mergedConfig.type]}`,
-          ),
-        );
-      }
+      await runManifestAction(rawOpts);
     } catch (error) {
       logger.error(
         `${CROSS} Failed to generate Marketplace manifest: ${error instanceof Error ? error.message : String(error)}`,

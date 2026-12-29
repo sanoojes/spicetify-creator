@@ -12,15 +12,21 @@ coverage
 
 # logs
 logs
-_.log
-report.[0-9]_.[0-9]_.[0-9]_.[0-9]_.json
+*.log
+*-debug.log*
+report.[0-9]*.[0-9]*.[0-9]*.[0-9]*.json
 
 # dotenv environment variable files
 .env
-.env.development.local
-.env.test.local
-.env.production.local
-.env.local
+.env.*
+!.env.example
+
+# certificates, keys, and local auth
+*.pem
+*.key
+*.p12
+*.pfx
+.npmrc
 
 # caches
 .eslintcache
@@ -41,3 +47,4 @@ report.[0-9]_.[0-9]_.[0-9]_.[0-9]_.json
 
 .vitest
 tmp/
+.claude/settings.local.json

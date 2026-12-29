@@ -1,9 +1,12 @@
 import { copyFileSync, existsSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 
+import * as v from "valibot";
+
 import { getOutputFormatInfo } from "@/config";
 import type { ResolvedSpicetifyConfig } from "@/config/schema";
 import { mkdirp } from "@/utils/fs";
+import { assertSafeChildDir, validateColorScheme } from "@/utils/path";
 import {
   getCustomAppsDir,
   getExtensionDir,
@@ -18,7 +21,7 @@ import {
   readBackupMetadata,
   restoreDirBackupFiles,
   restoreThemeSettings,
-  type ThemeSettingsBackup,
+  ThemeSettingsBackupFields,
   writeDirBackupSnapshot,
 } from "@/utils/spicetify/backupState";
 import type { SpicetifyConfig } from "@/utils/spicetify/schema";
@@ -28,33 +31,43 @@ const PREVIEW_META_FILE = "metadata.json";
 
 type PreviewKind = "extensions" | "themes" | "custom-apps";
 
-type ExtensionPreviewMeta = {
-  kind: "extension";
-  identifier: string;
-  wasEnabled: boolean;
-  hadExistingFile: boolean;
-};
+const ExtensionPreviewMetaSchema = v.object({
+  kind: v.literal("extension"),
+  identifier: v.pipe(v.string(), v.minLength(1)),
+  wasEnabled: v.boolean(),
+  hadExistingFile: v.boolean(),
+});
 
-type CustomAppPreviewMeta = {
-  kind: "custom-app";
-  id: string;
-  wasEnabled: boolean;
-  hadExistingDir: boolean;
-};
+const CustomAppPreviewMetaSchema = v.object({
+  kind: v.literal("custom-app"),
+  id: v.pipe(v.string(), v.minLength(1)),
+  wasEnabled: v.boolean(),
+  hadExistingDir: v.boolean(),
+});
 
-type ThemePreviewMeta = ThemeSettingsBackup & {
-  kind: "theme";
-  id: string;
-};
+const ThemePreviewMetaSchema = v.object({
+  ...ThemeSettingsBackupFields,
+  kind: v.literal("theme"),
+  id: v.pipe(v.string(), v.minLength(1)),
+});
 
-type PreviewBackupMeta = ExtensionPreviewMeta | CustomAppPreviewMeta | ThemePreviewMeta;
+const PreviewBackupMetaSchema = v.variant("kind", [
+  ExtensionPreviewMetaSchema,
+  CustomAppPreviewMetaSchema,
+  ThemePreviewMetaSchema,
+]);
+
+type ExtensionPreviewMeta = v.InferOutput<typeof ExtensionPreviewMetaSchema>;
+type CustomAppPreviewMeta = v.InferOutput<typeof CustomAppPreviewMetaSchema>;
+type ThemePreviewMeta = v.InferOutput<typeof ThemePreviewMetaSchema>;
+type PreviewBackupMeta = v.InferOutput<typeof PreviewBackupMetaSchema>;
 
 function getPreviewBackupRoot(): string {
   return resolve(dirname(getExtensionDir()), PREVIEW_BACKUP_DIR_NAME);
 }
 
 function getPreviewBackupDir(kind: PreviewKind, id: string): string {
-  return resolve(getPreviewBackupRoot(), kind, id);
+  return assertSafeChildDir(resolve(getPreviewBackupRoot(), kind), id);
 }
 
 function getKindForType(type: ResolvedSpicetifyConfig["type"]): PreviewKind {
@@ -78,7 +91,7 @@ export function savePreviewBackup(
   mkdirp(backupDir);
 
   if (config.type === "extension") {
-    const extPath = resolve(getExtensionDir(), identifier);
+    const extPath = assertSafeChildDir(getExtensionDir(), identifier);
     const hadExistingFile = existsSync(extPath);
     const wasEnabled = new Set(spiceConfig.AdditionalOptions.extensions).has(identifier);
     const meta: ExtensionPreviewMeta = {
@@ -95,7 +108,7 @@ export function savePreviewBackup(
   }
 
   if (config.type === "custom-app") {
-    const destDir = resolve(getCustomAppsDir(), identifier);
+    const destDir = assertSafeChildDir(getCustomAppsDir(), identifier);
     const hadExistingDir = existsSync(destDir);
     const wasEnabled = new Set(spiceConfig.AdditionalOptions.custom_apps).has(identifier);
     const meta: CustomAppPreviewMeta = {
@@ -108,7 +121,7 @@ export function savePreviewBackup(
     return;
   }
 
-  const destDir = resolve(getThemesDir(), identifier);
+  const destDir = assertSafeChildDir(getThemesDir(), identifier);
   const hadExistingDir = existsSync(destDir);
   const meta: ThemePreviewMeta = {
     kind: "theme",
@@ -122,8 +135,8 @@ export function savePreviewBackup(
   writeDirBackupSnapshot(destDir, backupDir, PREVIEW_META_FILE, meta, hadExistingDir);
 }
 
-function runSpiceChecked(args: string[]): void {
-  assertSpiceSuccess(args, runSpice(args));
+function runSpiceChecked(args: string[], verbose?: boolean): void {
+  assertSpiceSuccess(args, runSpice(args, { verbose }));
 }
 
 export function applyPreviewSpicetifyConfig(
@@ -133,55 +146,72 @@ export function applyPreviewSpicetifyConfig(
   colorScheme?: string,
 ): void {
   if (config.type === "extension") {
-    runSpiceChecked(["config", "extensions", identifier]);
+    runSpiceChecked(["config", "extensions", identifier], config.verbose);
     return;
   }
 
   if (config.type === "custom-app") {
-    runSpiceChecked(["config", "custom_apps", identifier]);
+    runSpiceChecked(["config", "custom_apps", identifier], config.verbose);
     return;
   }
 
-  const activeColorScheme = colorScheme ?? config.colorScheme;
-  applyThemeSpicetifyConfig(identifier, activeColorScheme, spiceConfig);
+  const rawScheme = colorScheme ?? config.colorScheme;
+  const activeColorScheme = rawScheme ? validateColorScheme(rawScheme) : undefined;
+  applyThemeSpicetifyConfig(identifier, activeColorScheme, spiceConfig, config.verbose);
 }
 
-export function restorePreviewByKindAndId(kind: PreviewKind, id: string): boolean {
+export function restorePreviewByKindAndId(
+  kind: PreviewKind,
+  id: string,
+  options: { deleteBackup?: boolean; verbose?: boolean } = {},
+): boolean {
+  const { deleteBackup = true, verbose } = options;
   const backupDir = getPreviewBackupDir(kind, id);
-  const meta = readBackupMetadata<PreviewBackupMeta>(backupDir, PREVIEW_META_FILE);
+  const meta = readBackupMetadata<PreviewBackupMeta>(
+    backupDir,
+    PREVIEW_META_FILE,
+    PreviewBackupMetaSchema,
+  );
   if (!meta) return false;
 
   if (meta.kind === "extension") {
-    const extPath = resolve(getExtensionDir(), meta.identifier);
+    const extPath = assertSafeChildDir(getExtensionDir(verbose), meta.identifier);
     const backupFile = resolve(backupDir, "file");
     if (meta.hadExistingFile) {
       if (!existsSync(backupFile)) {
         throw new Error(`Backup file is missing: ${backupFile}`);
       }
-      mkdirp(getExtensionDir());
+      mkdirp(getExtensionDir(verbose));
       rmSync(extPath, { force: true });
       copyFileSync(backupFile, extPath);
     } else {
       rmSync(extPath, { force: true });
     }
     if (!meta.wasEnabled) {
-      runSpiceChecked(["config", "extensions", `${meta.identifier}-`]);
+      runSpiceChecked(["config", "extensions", `${meta.identifier}-`], verbose);
     }
   } else {
-    const destDir = resolveDestinationDir(meta.kind, meta.id);
+    const destDir = resolveDestinationDir(meta.kind, meta.id, verbose);
     restoreDirBackupFiles(destDir, backupDir, meta.hadExistingDir);
 
     if (meta.kind === "custom-app") {
       if (!meta.wasEnabled) {
-        runSpiceChecked(["config", "custom_apps", `${meta.id}-`]);
+        runSpiceChecked(["config", "custom_apps", `${meta.id}-`], verbose);
       }
     } else {
-      restoreThemeSettings(meta.id, meta);
+      restoreThemeSettings(meta.id, meta, verbose);
     }
   }
 
-  rmSync(backupDir, { recursive: true, force: true });
+  if (deleteBackup) {
+    deletePreviewBackup(kind, id);
+  }
   return true;
+}
+
+export function deletePreviewBackup(kind: PreviewKind, id: string): void {
+  const backupDir = getPreviewBackupDir(kind, id);
+  rmSync(backupDir, { recursive: true, force: true });
 }
 
 export function findActivePreviewEntries(): Array<{ kind: PreviewKind; id: string }> {

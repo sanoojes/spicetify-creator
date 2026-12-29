@@ -31,3 +31,13 @@ yarn-error.log*
 
 # typescript
 *.tsbuildinfo
+
+# environment & secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+.npmrc

@@ -5,13 +5,10 @@ on:
     branches:
       - main
   pull_request:
+  workflow_call:
 
 permissions:
   contents: read
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
 
 env:
   CI: "true"
@@ -19,26 +16,35 @@ env:
 jobs:
   check:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: ci-${{ github.workflow }}-${{ github.ref }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     steps:
       - name: Check out repo
+        # TODO(pin-sha): pin actions/checkout@v7 to 40-char commit SHA
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
           persist-credentials: false
 
       - name: Set up Bun
+        # TODO(pin-sha): pin oven-sh/setup-bun@v2 to 40-char commit SHA
         uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.5
 
       - name: Install dependencies
-        run: bun install --frozen-lockfile
+        run: bun install --frozen-lockfile --ignore-scripts
 
       - name: Build
         run: bun run build
 
       - name: Typecheck
         run: bun run typecheck
+
+      - name: Docs check
+        run: bun run --cwd apps/docs check
 
       - name: Lint
         run: bun run lint
@@ -49,9 +55,66 @@ jobs:
       - name: Test
         run: bun run test
 
+      - name: Pack dry-run
+        working-directory: packages/spicemod-creator
+        run: bun pm pack --dry-run
+
       - name: Fallow full check
-        run: bunx fallow --fail-on-issues
+        run: bunx --no-install fallow --fail-on-issues
 
       - name: Fallow PR audit
         if: github.event_name == 'pull_request'
-        run: bunx fallow audit --base "${{ github.event.pull_request.base.sha }}"
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: bunx --no-install fallow audit --base "$BASE_SHA"
+
+  node-matrix:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    concurrency:
+      group: ci-node-${{ github.workflow }}-${{ github.ref }}-${{ matrix.os }}-${{ matrix.node }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            node: 20
+          - os: ubuntu-latest
+            node: 22
+          - os: ubuntu-latest
+            node: 24
+          - os: macos-latest
+            node: 22
+          - os: windows-latest
+            node: 22
+    steps:
+      - name: Check out repo
+        # TODO(pin-sha): pin actions/checkout@v7 to 40-char commit SHA
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Bun
+        # TODO(pin-sha): pin oven-sh/setup-bun@v2 to 40-char commit SHA
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+
+      - name: Set up Node.js
+        # TODO(pin-sha): pin actions/setup-node@v4 to 40-char commit SHA
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile --ignore-scripts
+
+      - name: Build @spicemod/creator
+        run: bun run --cwd packages/spicemod-creator build
+
+      - name: Smoke-test CLI on Node
+        run: node packages/spicemod-creator/dist/bin.mjs --help
+
+      - name: Test @spicemod/creator on Node
+        run: node ./node_modules/vitest/vitest.mjs run --root packages/spicemod-creator

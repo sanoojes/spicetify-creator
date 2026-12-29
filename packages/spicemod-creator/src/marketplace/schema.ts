@@ -11,6 +11,15 @@ export function isHttpUrl(value: string): boolean {
   }
 }
 
+function isHttpsUrl(value: string): boolean {
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
 function isGitHubRawUrl(value: string): boolean {
   try {
     const parsed = new URL(value);
@@ -27,25 +36,36 @@ function isGitHubRawUrl(value: string): boolean {
   }
 }
 
-const HttpUrlSchema = v.pipe(
+const WINDOWS_DRIVE_RE = /^[a-zA-Z]:/;
+
+const HttpsUrlSchema = v.pipe(
   NonEmptyStringSchema,
-  v.check(isHttpUrl, "Must be a valid http:// or https:// URL."),
+  v.check(isHttpsUrl, "Must be a valid https:// URL."),
 );
 
-const RelativePathSchema = v.pipe(
+const MarketplaceResourceSchema = v.pipe(
   NonEmptyStringSchema,
-  v.check((val) => !val.includes("\\"), "Relative path must use forward slashes ('/')."),
-  v.check((val) => !val.startsWith("/"), "Relative path must not start with '/'."),
+  v.check((val) => !val.includes("://") || isHttpsUrl(val), "Remote URLs must use https://."),
   v.check(
-    (val) => !val.split("/").includes(".."),
+    (val) => isHttpsUrl(val) || !val.includes("\\"),
+    "Relative path must use forward slashes ('/').",
+  ),
+  v.check(
+    (val) => isHttpsUrl(val) || !WINDOWS_DRIVE_RE.test(val),
+    "Relative path must not start with a Windows drive prefix.",
+  ),
+  v.check(
+    (val) => isHttpsUrl(val) || !val.startsWith("/"),
+    "Relative path must not start with '/'.",
+  ),
+  v.check(
+    (val) => isHttpsUrl(val) || !val.split("/").includes(".."),
     "Relative path must not contain '..' traversal segments.",
   ),
 );
 
-const MarketplaceResourceSchema = v.union([HttpUrlSchema, RelativePathSchema]);
-
 export const MarketplaceIncludeUrlSchema = v.pipe(
-  HttpUrlSchema,
+  HttpsUrlSchema,
   v.check(
     (val) => !isGitHubRawUrl(val),
     "GitHub RAW URLs do not work for theme 'include' or hosted baseUrl; use a GitHub Pages or CDN URL instead.",
@@ -54,7 +74,7 @@ export const MarketplaceIncludeUrlSchema = v.pipe(
 
 const MarketplaceAuthorSchema = v.object({
   name: NonEmptyStringSchema,
-  url: v.optional(HttpUrlSchema),
+  url: v.optional(HttpsUrlSchema),
 });
 
 export type MarketplaceAuthor = v.InferOutput<typeof MarketplaceAuthorSchema>;

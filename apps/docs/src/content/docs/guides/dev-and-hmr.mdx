@@ -7,9 +7,11 @@ import { TabItem, Tabs } from "@astrojs/starlight/components";
 
 `vite dev` starts a Vite dev server (`port: 54321`, `strictPort: false`), injects a temporary live-reload loader into Spicetify, and runs `spicetify apply`. Press `Ctrl+C` when finished to remove the loader.
 
-- **Extensions**: injects `sc-<appname>.js` (or `sc-<appname>-<port>.js` when using a port other than `54321`) into Spicetify `Extensions`.
-- **Themes**: sets a temporary dev theme (`<slug>` or `<slug>-<port>`) in Spicetify `Themes` and configures `current_theme` / `color_scheme` (backing up any existing theme directory and restoring your previous theme settings on `Ctrl+C`) so other installed themes do not override your dev build. CSS updates hot-reload via Vite and `color.ini` injects/reloads `--spice-*` / `--spice-rgb-*` CSS variables live without re-running `spicetify apply`.
-- **Custom Apps**: injects a temporary loader app (`<slug>` or `<slug>-<port>`) into Spicetify `CustomApps` with HMR across route changes.
+- **Extensions**: injects `sc-<appname>.js` (or `sc-<appname>-<port>.js` when using a port other than `54321`) starting with the `// @sc-hmr-loader` marker into Spicetify `Extensions`.
+- **Themes**: sets a temporary dev theme (`<slug>` or `<slug>-<port>`) in Spicetify `Themes` and configures `current_theme` / `color_scheme` (backing up any existing theme directory and restoring your previous theme settings on `Ctrl+C` if unchanged) so other installed themes do not override your dev build. CSS updates hot-reload via Vite and `color.ini` injects/reloads `--spice-*` / `--spice-rgb-*` CSS variables live without re-running `spicetify apply`.
+- **Custom Apps**: injects a temporary loader app (`<slug>` or `<slug>-<port>`) marked with `// @sc-hmr-loader` into Spicetify `CustomApps` with HMR across route changes.
+
+Loader requests to custom `/@spicemod/*` dev endpoints carry a per-session `?token=` parameter, and the dev server enforces an explicit CORS allowlist (`localhost`, `127.0.0.1`, `[::1]`, and `https://xpui.app.spotify.com`) rather than wildcard `*`. Dev loaders use bounded exponential backoff with abort cleanup on unmount/`pagehide`.
 
 ## Theme Color HMR
 
@@ -60,7 +62,7 @@ bunx sc clean-spicetify
   </TabItem>
 </Tabs>
 
-- Or remove all extension helpers (`sc-*.js`), marked theme dev loaders, and marked custom-app dev loaders (restoring backed-up directories and theme settings):
+- Or remove all marked extension helpers (`sc-*.js` containing `// @sc-hmr-loader`), marked theme dev loaders, and marked custom-app dev loaders (unrelated `sc-*.js` extensions without the marker are preserved; backed-up directories and theme settings are restored):
 
 <Tabs syncKey="pkg">
   <TabItem label="npm">

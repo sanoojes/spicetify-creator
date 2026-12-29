@@ -39,5 +39,9 @@
       "path": "./node_modules/cz-conventional-changelog"
     }
   },
+  "engines": {
+    "bun": ">=1.2.0",
+    "node": "^20.19.0 || >=22.12.0"
+  },
   "packageManager": "bun@1.4.5"
 }

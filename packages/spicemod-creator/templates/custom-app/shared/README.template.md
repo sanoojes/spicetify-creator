@@ -36,6 +36,18 @@ Builds, backs up your previous Spicetify state, copies the production custom app
 
 Removes the active preview and restores your previous Spicetify settings.
 
+### `manifest`
+
+Generates your repository root Spicetify Marketplace `manifest.json`.
+
+### `manifest:check`
+
+Validates an existing Marketplace `manifest.json` schema and referenced local files.
+
+### `typecheck`
+
+Runs TypeScript type checking (`tsc -b --noEmit`) in TypeScript projects.
+
 ### `update-types`
 
 Downloads the latest Spicetify TypeScript declarations into `src/types/spicetify.d.ts`.

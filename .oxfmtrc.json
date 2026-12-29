@@ -6,7 +6,6 @@
     ".claude/**",
     "AGENTS.md",
     "CLAUDE.md",
-    "plan.md",
     "**/dist/**",
     "**/.astro/**",
     "**/templates/**",

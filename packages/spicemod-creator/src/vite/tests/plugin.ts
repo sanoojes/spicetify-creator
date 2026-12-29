@@ -5,10 +5,34 @@ import { runInNewContext } from "node:vm";
 import { createServer, build as viteBuild, type Plugin, type Rolldown } from "vite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { createLogger } from "@/utils/logger";
+import { collectBuiltSpicetifyArtifacts, copyEntriesToSpicetifyDir } from "@/utils/spicetify/apply";
 import { createTempDirManager } from "@/utils/tests/helpers/tempDir";
-import { spicetify, type SpicetifyPluginOptions } from "@/vite";
+import {
+  getDevServerHmrToken,
+  isAllowedDevOrigin,
+  spicetify,
+  type SpicetifyPluginOptions,
+} from "@/vite";
 import { VIRTUAL_COLOR_INI_ID } from "@/vite/plugins/colorIniHmr";
 import { VIRTUAL_CUSTOM_APP_BROWSER_PATH } from "@/vite/plugins/customAppHmr";
+import { runWithoutSpicetifySideEffects } from "@/vite/sideEffectGuard";
+
+function runBundledWithDom(code: string) {
+  const appended: string[] = [];
+  const logs: unknown[] = [];
+  runInNewContext(code, {
+    console: { log: (...args: unknown[]) => logs.push(args) },
+    document: {
+      createElement: () => ({ textContent: "" }),
+      head: { appendChild: (el: { textContent: string }) => appended.push(el.textContent) },
+      documentElement: {
+        appendChild: (el: { textContent: string }) => appended.push(el.textContent),
+      },
+    },
+  });
+  return { appended, logs };
+}
 
 const tempDirManager = createTempDirManager("sc-vite-test-");
 
@@ -348,7 +372,10 @@ describe("spicetify vite plugin", () => {
       await server.listen();
       const port = expectServerOriginMatchesPort(server);
 
-      const rootHtml = await fetch(`http://localhost:${port}/`).then((r) => r.text());
+      const rootRes = await fetch(`http://localhost:${port}/`);
+      expect(rootRes.headers.get("x-content-type-options")).toBe("nosniff");
+      expect(rootRes.headers.get("content-security-policy")).toContain("default-src 'none'");
+      const rootHtml = await rootRes.text();
       expect(rootHtml).toContain("custom-app · dev-custom-app");
       expect(rootHtml).toContain('href="spotify:"');
 
@@ -413,6 +440,7 @@ describe("spicetify vite plugin", () => {
     });
 
     const sigintBefore = process.listenerCount("SIGINT");
+    const sigtermBefore = process.listenerCount("SIGTERM");
     const server = await createServer({
       configFile: false,
       root,
@@ -429,15 +457,22 @@ describe("spicetify vite plugin", () => {
 
     try {
       await server.listen();
-      expect(process.listenerCount("SIGINT")).toBe(sigintBefore + 1);
+      const sigintActive = process.listenerCount("SIGINT");
+      const sigtermActive = process.listenerCount("SIGTERM");
+      expect(sigintActive).toBe(sigintBefore + 1);
+      // Vite may register its own SIGTERM handler during server startup.
+      expect(sigtermActive).toBeGreaterThanOrEqual(sigtermBefore + 1);
+      expect(sigtermActive).toBeLessThanOrEqual(sigtermBefore + 2);
 
       await server.restart();
-      expect(process.listenerCount("SIGINT")).toBe(sigintBefore + 1);
+      expect(process.listenerCount("SIGINT")).toBe(sigintActive);
+      expect(process.listenerCount("SIGTERM")).toBe(sigtermActive);
 
       expectServerOriginMatchesPort(server);
     } finally {
       await server.close();
       expect(process.listenerCount("SIGINT")).toBe(sigintBefore);
+      expect(process.listenerCount("SIGTERM")).toBe(sigtermBefore);
       if (prevSkip === undefined) {
         delete process.env.SPICETIFY_SKIP;
       } else {
@@ -906,11 +941,30 @@ describe("spicetify vite plugin", () => {
     try {
       await server.listen();
       const base = server.resolvedUrls!.local[0]!.replace(/\/$/, "");
-      const res = await fetch(`${base}/@spicemod/custom-app.js`);
+      const unauthRes = await fetch(`${base}/@spicemod/custom-app.js`);
+      expect(unauthRes.status).toBe(403);
+
+      const token = getDevServerHmrToken(server);
+      expect(token).toBeTruthy();
+
+      const res = await fetch(`${base}/@spicemod/custom-app.js?token=${token}`);
       expect(res.status).toBe(200);
       const code = await res.text();
       expect(code).toContain("/src/app.tsx");
       expect(code).not.toContain('from "src/app.tsx"');
+
+      const headerRes = await fetch(`${base}/@spicemod/custom-app.js`, {
+        headers: { "x-sc-hmr-token": token! },
+      });
+      expect(headerRes.status).toBe(200);
+
+      expect(isAllowedDevOrigin("http://localhost:54321")).toBe(true);
+      expect(isAllowedDevOrigin("http://127.0.0.1:8080")).toBe(true);
+      expect(isAllowedDevOrigin("http://[::1]:54321")).toBe(true);
+      expect(isAllowedDevOrigin("https://xpui.app.spotify.com")).toBe(true);
+      expect(isAllowedDevOrigin("https://evil.example")).toBe(false);
+      expect(isAllowedDevOrigin("http://localhost.evil.com")).toBe(false);
+      expect(isAllowedDevOrigin("https://xpui.app.spotify.com.evil.com")).toBe(false);
     } finally {
       await server.close();
       if (prevSkip === undefined) {
@@ -998,6 +1052,241 @@ describe("spicetify vite plugin", () => {
       } else {
         process.env.SPICETIFY_SKIP = prevSkip;
       }
+    }
+  });
+
+  it("fully minifies ES extension, theme, custom-app JS, and strips Vite CSS markers", async () => {
+    const extOut = await buildTestProject(
+      {
+        "package.json": JSON.stringify({ name: "minified-ext", type: "module" }),
+        "src/app.css": ".ext-box {\n  color: blue;\n  background-color: #ffffff;\n}\n",
+        "src/app.ts": [
+          'import "./app.css";',
+          "const longVariableName = 40;",
+          "const anotherLongName = longVariableName + 2;",
+          "console.log(anotherLongName);",
+          "export const answer = anotherLongName;",
+        ].join("\n"),
+      },
+      { type: "extension" },
+    );
+
+    const extChunk = extOut.output.find(
+      (item): item is Rolldown.OutputChunk =>
+        item.type === "chunk" && item.fileName === "minified-ext.mjs",
+    );
+    const extCss = extOut.output.find(
+      (item): item is Rolldown.OutputAsset =>
+        item.type === "asset" && item.fileName.endsWith(".css"),
+    );
+    expect(extChunk?.code).not.toContain("\n");
+    expect(extChunk?.code).not.toContain("// ");
+    expect(extChunk?.code).not.toContain("longVariableName");
+    expect(String(extCss?.source)).toBe(".ext-box{color:#00f;background-color:#fff}");
+
+    const appOut = await buildTestProject(
+      {
+        "package.json": JSON.stringify({ name: "minified-app", type: "module" }),
+        "src/icon.svg": "<svg />",
+        "src/app.css": ".app-root {\n  padding: 8px 16px;\n}\n",
+        "src/app.tsx": [
+          'import "./app.css";',
+          "const appMessage = 'hello';",
+          "export default function App() { return <div>{appMessage}</div>; }",
+        ].join("\n"),
+        "src/extension/app.css": ".ext-style {\n  color: red;\n}\n",
+        "src/extension/index.ts": [
+          'import "./app.css";',
+          "const extMessage = 'ext-ready';",
+          "console.log(extMessage);",
+          "export const exportedExt = extMessage;",
+        ].join("\n"),
+      },
+      { type: "custom-app" },
+    );
+
+    const appChunk = appOut.output.find(
+      (item): item is Rolldown.OutputChunk => item.type === "chunk" && item.fileName === "index.js",
+    );
+    const appCss = appOut.output.find(
+      (item): item is Rolldown.OutputAsset =>
+        item.type === "asset" && item.fileName === "style.css",
+    );
+    const appExt = appOut.output.find(
+      (item): item is Rolldown.OutputAsset =>
+        item.type === "asset" && item.fileName === "extension.mjs",
+    );
+    expect(appChunk?.code).not.toContain("\n");
+    expect(String(appCss?.source)).toBe(".app-root{padding:8px 16px}");
+    expect(String(appExt?.source)).not.toContain("// ");
+    expect(String(appExt?.source)).not.toContain("/*$vite$:");
+    expect(String(appExt?.source)).not.toContain("extMessage");
+    expect(String(appExt?.source)).toContain(".ext-style{color:red}");
+
+    const unminifiedRoot = createTempProject({
+      "package.json": JSON.stringify({ name: "unminified-ext", type: "module" }),
+      "src/app.css": ".box {\n  color: blue;\n}\n",
+      "src/app.ts":
+        'import "./app.css";\nexport function keepMyName(value: number) {\n  return value + 1;\n}\n',
+    });
+    const unminifiedResult = await viteBuild({
+      configFile: false,
+      root: unminifiedRoot,
+      logLevel: "silent",
+      plugins: [spicetify({ type: "extension", copy: false, apply: false })],
+      build: { write: false, minify: false, cssMinify: false },
+    });
+    const unminifiedOut = Array.isArray(unminifiedResult)
+      ? unminifiedResult[0]!
+      : (unminifiedResult as Rolldown.RolldownOutput);
+    const unminifiedChunk = unminifiedOut.output.find(
+      (item): item is Rolldown.OutputChunk => item.type === "chunk" && item.isEntry,
+    );
+    const unminifiedCss = unminifiedOut.output.find(
+      (item): item is Rolldown.OutputAsset =>
+        item.type === "asset" && item.fileName.endsWith(".css"),
+    );
+    expect(unminifiedChunk?.code).toContain("keepMyName");
+    expect(String(unminifiedCss?.source)).toContain("\n");
+    expect(String(unminifiedCss?.source)).not.toContain("/*$vite$:");
+  });
+
+  it("bundles custom-app multiple flat extensions and nested subfiles in manifest order", async () => {
+    const output = await buildTestProject(
+      {
+        "package.json": JSON.stringify({ name: "multi-entry-app", type: "module" }),
+        "src/icon.svg": "<svg />",
+        "src/app.tsx": "export default function App() { return 'main'; }",
+        "src/components/Helper.ts":
+          "export const helperValue = 'helper-ok';\nconsole.log(helperValue);",
+        "src/utils/sub.css": ".sub-box {\n  color: green;\n}\n",
+        "src/utils/Sub.ts": 'import "./sub.css";\nconsole.log("sub-ok");',
+        "src/ext-a/startup.ts":
+          "const firstExt = 'a';\nconsole.log(firstExt);\nexport { firstExt };",
+        "src/ext-b/startup.ts":
+          "const secondExt = 'b';\nconsole.log(secondExt);\nexport { secondExt };",
+      },
+      {
+        type: "custom-app",
+        entry: {
+          app: "src/app.tsx",
+          subfiles: ["src/components/Helper.ts", "src/utils/Sub.ts"],
+          extension: ["src/ext-a/startup.ts", "src/ext-b/startup.ts"],
+        },
+      },
+    );
+
+    const manifestAsset = output.output.find(
+      (item): item is Rolldown.OutputAsset =>
+        item.type === "asset" && item.fileName === "manifest.json",
+    );
+    const manifest = JSON.parse(String(manifestAsset?.source));
+
+    expect(manifest.subfiles).toEqual(["src/components/Helper.js", "src/utils/Sub.js"]);
+    expect(manifest.subfiles_extension).toEqual(["startup.mjs", "startup-2.mjs"]);
+    expect(manifest.subfiles_extension.every((name: string) => !name.includes("/"))).toBe(true);
+
+    const helperAsset = output.output.find(
+      (item): item is Rolldown.OutputAsset =>
+        item.type === "asset" && item.fileName === "src/components/Helper.js",
+    );
+    const subAsset = output.output.find(
+      (item): item is Rolldown.OutputAsset =>
+        item.type === "asset" && item.fileName === "src/utils/Sub.js",
+    );
+    const extOneAsset = output.output.find(
+      (item): item is Rolldown.OutputAsset =>
+        item.type === "asset" && item.fileName === "startup.mjs",
+    );
+    const extTwoAsset = output.output.find(
+      (item): item is Rolldown.OutputAsset =>
+        item.type === "asset" && item.fileName === "startup-2.mjs",
+    );
+
+    expect(String(helperAsset?.source)).toContain("helper-ok");
+    expect(String(helperAsset?.source)).not.toContain("export ");
+    expect(String(subAsset?.source)).toContain(".sub-box{color:green}");
+    expect(String(subAsset?.source)).not.toContain("/*$vite$:");
+    const subRuntime = runBundledWithDom(String(subAsset?.source));
+    expect(subRuntime.appended).toEqual([".sub-box{color:green}"]);
+    expect(subRuntime.logs).toEqual([["sub-ok"]]);
+    expect(String(extOneAsset?.source)).not.toContain("\n");
+    expect(String(extOneAsset?.source)).not.toContain("var firstExt");
+    expect(String(extOneAsset?.source)).toContain("export{e as firstExt}");
+    expect(String(extOneAsset?.source)).not.toContain("// ");
+    expect(String(extTwoAsset?.source)).not.toContain("\n");
+    expect(String(extTwoAsset?.source)).not.toContain("var secondExt");
+    expect(String(extTwoAsset?.source)).toContain("export{e as secondExt}");
+    expect(String(extTwoAsset?.source)).not.toContain("// ");
+
+    // Verify nested subfiles and multiple extensions survive copyEntriesToSpicetifyDir and preview artifact collection
+    const distDir = createTempProject({});
+    const copiedDir = createTempProject({});
+    const entries = output.output.map((item) => ({
+      fileName: item.fileName,
+      source: item.type === "chunk" ? item.code : item.source,
+    }));
+    const copied = await copyEntriesToSpicetifyDir(entries, distDir, createLogger("test"));
+    expect(copied).toBe(true);
+    expect(existsSync(join(distDir, "src/components/Helper.js"))).toBe(true);
+    expect(existsSync(join(distDir, "src/utils/Sub.js"))).toBe(true);
+    expect(existsSync(join(distDir, "startup.mjs"))).toBe(true);
+    expect(existsSync(join(distDir, "startup-2.mjs"))).toBe(true);
+
+    const collected = collectBuiltSpicetifyArtifacts(
+      {
+        type: "custom-app",
+        name: "multi-entry-app",
+        format: "esm",
+        entry: {
+          app: "src/app.tsx",
+          subfiles: ["src/components/Helper.ts", "src/utils/Sub.ts"],
+          extension: ["src/ext-a/startup.ts", "src/ext-b/startup.ts"],
+        },
+        icon: { default: "src/icon.svg" },
+        react: true,
+        externals: {},
+        copy: false,
+        apply: false,
+        serverConfig: {},
+      },
+      distDir,
+    );
+    expect(collected.entries.map((e) => e.fileName)).toEqual([
+      "index.js",
+      "manifest.json",
+      "src/components/Helper.js",
+      "src/utils/Sub.js",
+      "startup.mjs",
+      "startup-2.mjs",
+    ]);
+    await copyEntriesToSpicetifyDir(collected.entries, copiedDir, createLogger("test"));
+    expect(existsSync(join(copiedDir, "src/components/Helper.js"))).toBe(true);
+    expect(existsSync(join(copiedDir, "Helper.js"))).toBe(false);
+  });
+
+  it("skips Spicetify side effects when run inside runWithoutSpicetifySideEffects", async () => {
+    const root = createTempProject({
+      "package.json": JSON.stringify({ name: "guard-ext" }),
+      "src/app.ts": "export const ok = true;",
+    });
+    const prevBin = process.env.SPICETIFY_BIN;
+    process.env.SPICETIFY_BIN = "/nonexistent-spicetify-bin";
+    try {
+      await expect(
+        runWithoutSpicetifySideEffects(() =>
+          viteBuild({
+            configFile: false,
+            root,
+            logLevel: "silent",
+            plugins: [spicetify({ type: "extension", copy: true, apply: true })],
+            build: { write: false },
+          }),
+        ),
+      ).resolves.toBeDefined();
+    } finally {
+      if (prevBin === undefined) delete process.env.SPICETIFY_BIN;
+      else process.env.SPICETIFY_BIN = prevBin;
     }
   });
 });

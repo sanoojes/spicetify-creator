@@ -6,6 +6,15 @@ import { DOCS_LINK, GITHUB_LINK, SPICETIFY_DEV_LINK } from "@/constants";
 import { devRootFilePath } from "@/metadata";
 import { replace } from "@/utils/replace";
 
+let cachedDevRootTemplate: string | undefined;
+
+function getDevRootTemplate(): string {
+  if (!cachedDevRootTemplate) {
+    cachedDevRootTemplate = readFileSync(devRootFilePath, "utf8");
+  }
+  return cachedDevRootTemplate;
+}
+
 function escapeHtml(value: string): string {
   return value
     .replaceAll("&", "&amp;")
@@ -16,10 +25,9 @@ function escapeHtml(value: string): string {
 }
 
 export function renderDevRoot(config?: ResolvedSpicetifyConfig): string {
-  const template = readFileSync(devRootFilePath, "utf8");
   const projectLabel = config ? `${config.type} · ${getEnName(config.name)}` : "Running";
 
-  return replace(template, {
+  return replace(getDevRootTemplate(), {
     __SC_PROJECT_BADGE__: escapeHtml(projectLabel),
     __SC_DEV_DOCS_LINK__: new URL("guides/dev-and-hmr/", DOCS_LINK).href,
     __SC_DOCS_LINK__: DOCS_LINK,

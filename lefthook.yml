@@ -5,13 +5,13 @@ pre-commit:
   parallel: true
   jobs:
     - name: "format"
-      glob: "*.{js,jsx,ts,tsx,json,md,yml,yaml}"
-      run: bunx oxfmt --write {staged_files}
+      glob: "*.{js,jsx,ts,tsx,mjs,cjs,mts,cts,json,jsonc,md,mdx,css,html,astro,yml,yaml}"
+      run: bunx --no-install oxfmt --write {staged_files}
       stage_fixed: true
 
     - name: "lint"
-      glob: "*.{js,jsx,ts,tsx}"
-      run: bunx oxlint {staged_files}
+      glob: "*.{js,jsx,ts,tsx,mjs,cjs,mts,cts}"
+      run: bunx --no-install oxlint {staged_files}
 
 prepare-commit-msg:
   skip:
@@ -21,14 +21,17 @@ prepare-commit-msg:
     - name: "commitizen"
       interactive: true
       run: |
-        if [ -s "{1}" ] && bunx commitlint --edit "{1}" > /dev/null 2>&1; then
+        if [ -s "{1}" ] && bunx --no-install commitlint --edit "{1}" > /dev/null 2>&1; then
           exit 0
         fi
-        bunx cz --hook
+        if [ ! -t 0 ]; then
+          exit 0
+        fi
+        bunx --no-install cz --hook
       env:
         LEFTHOOK: "0"
 
 commit-msg:
   jobs:
     - name: "commit message check"
-      run: bunx commitlint --edit "{1}"
+      run: bunx --no-install commitlint --edit "{1}"

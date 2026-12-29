@@ -1,6 +1,6 @@
 import { relative } from "node:path";
 
-import { normalizePosix } from "@/utils/common";
+import { normalizePosix } from "@/utils/path";
 
 type ColorIniScheme = Record<string, string>;
 type ColorIniSchemes = Record<string, ColorIniScheme>;
@@ -21,7 +21,7 @@ export type ColorIniParseResult = {
 };
 
 const VALID_KEY_RE = /^[a-zA-Z0-9_-]+$/;
-const SECTION_HEADER_RE = /^\[\s*([^\]]+?)\s*\](?:\s*[;#].*)?$/;
+const SECTION_HEADER_RE = /^\[([^\]]+)\](?:[ \t]*[;#].*)?$/;
 const XRDB_RE = /\bxrdb\b|\$\{xrdb:/i;
 
 export function normalizeHexColor(
@@ -84,6 +84,16 @@ function parseColorIniSection(
   }
 
   const sectionName = match[1].trim();
+  if (!sectionName) {
+    state.errors.push({
+      line,
+      column: rawLine.indexOf("[") + 1,
+      message: `Invalid section header "${trimmed}". Expected "[SchemeName]".`,
+      rawLine,
+      filePath: state.filePath,
+    });
+    return;
+  }
   state.currentSection = sectionName;
   if (Object.hasOwn(state.schemes, sectionName)) {
     state.warnings.push({

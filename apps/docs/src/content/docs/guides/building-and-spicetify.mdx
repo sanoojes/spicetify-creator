@@ -44,7 +44,7 @@ Output lands in `dist/` (or custom `outDir`):
 
 - **Extension**: `<slug>.mjs` (or `<slug>.js` for `format: "cjs"`)
 - **Theme**: `theme.mjs` (or `theme.js`) + `user.css` + `color.ini` (when present)
-- **Custom App**: `index.js` + `style.css` (if styled) + `extension.mjs`/`extension.js` (if present) + `manifest.json`
+- **Custom App**: `index.js` + `style.css` (if styled) + optional `extension.mjs`/`extension.js` (or `<slug>.<ext>` files for `entry.extension: string[]`) + optional IIFE `.js` `entry.subfiles` + `manifest.json`
 
 ## `copy` vs `apply`
 

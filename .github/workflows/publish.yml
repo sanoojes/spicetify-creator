@@ -9,12 +9,21 @@ permissions: {}
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
+  ci:
+    if: github.repository == 'sanoojes/spicetify-creator'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+
   select-mode:
     if: github.repository == 'sanoojes/spicetify-creator'
+    needs: ci
     name: Select Mode
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
       mode: ${{ steps.select-mode.outputs.mode }}
       publish-plan-artifact-id: ${{ steps.select-mode.outputs.publish-plan-artifact-id }}
@@ -22,26 +31,29 @@ jobs:
       contents: read
     steps:
       - name: Check out repo
+        # TODO(pin-sha): pin actions/checkout@v7 to 40-char commit SHA
         uses: actions/checkout@v7
         with:
           persist-credentials: false
 
       - name: Set up Bun
+        # TODO(pin-sha): pin oven-sh/setup-bun@v2 to 40-char commit SHA
         uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.5
-          no-cache: true
 
       - name: Set up Node.js
+        # TODO(pin-sha): pin actions/setup-node@v4 to 40-char commit SHA
         uses: actions/setup-node@v4
         with:
           node-version: 24
 
       - name: Install dependencies
-        run: bun install --frozen-lockfile
+        run: bun install --frozen-lockfile --ignore-scripts
 
       - name: Select Changesets mode
         id: select-mode
+        # TODO(pin-sha): pin changesets/action/select-mode@v2 to 40-char commit SHA
         uses: changesets/action/select-mode@v2
 
   version:
@@ -49,6 +61,7 @@ jobs:
     needs: select-mode
     name: Version Packages
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
       version-dir-artifact-id: ${{ steps.version.outputs.version-dir-artifact-id }}
     permissions:
@@ -56,21 +69,29 @@ jobs:
       pull-requests: write
     steps:
       - name: Check out repo
+        # TODO(pin-sha): pin actions/checkout@v7 to 40-char commit SHA
         uses: actions/checkout@v7
         with:
           persist-credentials: false
 
       - name: Set up Bun
+        # TODO(pin-sha): pin oven-sh/setup-bun@v2 to 40-char commit SHA
         uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.5
-          no-cache: true
+
+      - name: Set up Node.js
+        # TODO(pin-sha): pin actions/setup-node@v4 to 40-char commit SHA
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
 
       - name: Install dependencies
-        run: bun install --frozen-lockfile
+        run: bun install --frozen-lockfile --ignore-scripts
 
       - name: Version packages
         id: version
+        # TODO(pin-sha): pin changesets/action/version@v2 to 40-char commit SHA
         uses: changesets/action/version@v2
         with:
           script: bun run version-packages
@@ -83,35 +104,39 @@ jobs:
     needs: select-mode
     name: Pack Packages
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     outputs:
       pack-dir-artifact-id: ${{ steps.pack.outputs.pack-dir-artifact-id }}
     permissions:
       contents: read
     steps:
       - name: Check out repo
+        # TODO(pin-sha): pin actions/checkout@v7 to 40-char commit SHA
         uses: actions/checkout@v7
         with:
           persist-credentials: false
 
       - name: Set up Bun
+        # TODO(pin-sha): pin oven-sh/setup-bun@v2 to 40-char commit SHA
         uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.5
-          no-cache: true
 
       - name: Set up Node.js
+        # TODO(pin-sha): pin actions/setup-node@v4 to 40-char commit SHA
         uses: actions/setup-node@v4
         with:
           node-version: 24
 
       - name: Install dependencies
-        run: bun install --frozen-lockfile
+        run: bun install --frozen-lockfile --ignore-scripts
 
       - name: Build packages
         run: bun run build
 
       - name: Pack packages
         id: pack
+        # TODO(pin-sha): pin changesets/action/pack@v2 to 40-char commit SHA
         uses: changesets/action/pack@v2
         with:
           publish-plan-artifact-id: ${{ needs.select-mode.outputs.publish-plan-artifact-id }}
@@ -120,22 +145,26 @@ jobs:
     needs: pack
     name: Publish & Release
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: npm
     permissions:
       contents: write
       id-token: write
     steps:
       - name: Check out repo
+        # TODO(pin-sha): pin actions/checkout@v7 to 40-char commit SHA
         uses: actions/checkout@v7
         with:
           persist-credentials: false
 
       - name: Set up Bun
+        # TODO(pin-sha): pin oven-sh/setup-bun@v2 to 40-char commit SHA
         uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.5
-          no-cache: true
 
       - name: Set up Node.js for npm Trusted Publishing
+        # TODO(pin-sha): pin actions/setup-node@v4 to 40-char commit SHA
         uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -145,6 +174,7 @@ jobs:
 
       - name: Publish packages and create GitHub releases
         id: publish
+        # TODO(pin-sha): pin changesets/action/publish@v2 to 40-char commit SHA
         uses: changesets/action/publish@v2
         with:
           pack-dir-artifact-id: ${{ needs.pack.outputs.pack-dir-artifact-id }}

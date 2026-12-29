@@ -2,7 +2,12 @@ import { readFileSync } from "node:fs";
 
 import type { Plugin, Rolldown } from "vite";
 
-import { getOutputFormatInfo } from "@/config";
+import {
+  getCustomAppExtensionEntries,
+  getCustomAppSubfileEntries,
+  resolveCustomAppExtensionOutputs,
+  resolveCustomAppSubfileOutputs,
+} from "@/config";
 import type { ResolvedSpicetifyConfig } from "@/config/schema";
 import { env } from "@/env";
 import { formatColorIniDiagnostic, parseColorIni } from "@/utils/colorIni";
@@ -16,6 +21,67 @@ import {
   setupSpicetifyApply,
 } from "@/utils/spicetify/apply";
 import { getMissingColorSchemeWarning } from "@/vite/plugins/colorIniScheme";
+import { isSpicetifySideEffectsDisabled } from "@/vite/sideEffectGuard";
+
+const EXACT_VITE_CSS_MARKER_RE = /^\/\*\$vite\$:\d+\*\/$/;
+
+function readQuotedCssLiteral(css: string, start: number): number {
+  const quote = css[start]!;
+  let i = start + 1;
+  while (i < css.length) {
+    const ch = css[i]!;
+    if (ch === "\\" && i + 1 < css.length) {
+      i += 2;
+      continue;
+    }
+    i += 1;
+    if (ch === quote) break;
+  }
+  return i;
+}
+
+/**
+ * Strips Vite's internal `/*$vite$:<n>*\/` CSS marker comments without mutating
+ * quoted CSS string literals or unrelated whitespace in unminified stylesheets.
+ */
+export function stripViteCssMarkers(css: string): string {
+  let out = "";
+  let i = 0;
+
+  while (i < css.length) {
+    const ch = css[i]!;
+    if (ch === '"' || ch === "'") {
+      const end = readQuotedCssLiteral(css, i);
+      out += css.slice(i, end);
+      i = end;
+      continue;
+    }
+
+    if (ch === "/" && css[i + 1] === "*") {
+      const end = css.indexOf("*/", i + 2);
+      if (end === -1) {
+        out += css.slice(i);
+        break;
+      }
+      const comment = css.slice(i, end + 2);
+      if (EXACT_VITE_CSS_MARKER_RE.test(comment)) {
+        const nextChar = css[end + 2];
+        if (out.endsWith("\n") && (nextChar === "\n" || nextChar === undefined)) {
+          out = out.slice(0, -1);
+        }
+      } else {
+        out += comment;
+      }
+      i = end + 2;
+      continue;
+    }
+
+    out += ch;
+    i += 1;
+  }
+
+  return out;
+}
 
 type SpicetifyOutputOptions = {
   getConfig: () => ResolvedSpicetifyConfig;
@@ -44,15 +110,23 @@ function readIconFile(iconPath: string, label: string): string {
   }
 }
 
-function createManifestSource(config: Extract<ResolvedSpicetifyConfig, { type: "custom-app" }>) {
-  const { ext } = getOutputFormatInfo(config.format);
+function createManifestSource(
+  config: Extract<ResolvedSpicetifyConfig, { type: "custom-app" }>,
+  root: string,
+) {
+  const extensionOutputs = resolveCustomAppExtensionOutputs(config);
+  const subfileOutputs = resolveCustomAppSubfileOutputs(
+    config,
+    root,
+    extensionOutputs.map((output) => output.fileName),
+  );
   const icon = readIconFile(config.icon.default, "default");
   const activeIcon = config.icon.active ? readIconFile(config.icon.active, "active") : icon;
   return JSON.stringify(
     {
       name: config.name,
-      subfiles: [],
-      subfiles_extension: config.entry.extension ? [`extension.${ext}`] : [],
+      subfiles: subfileOutputs.map((output) => output.fileName),
+      subfiles_extension: extensionOutputs.map((output) => output.fileName),
       icon,
       "active-icon": activeIcon,
     },
@@ -66,11 +140,67 @@ function getOutputWatchFiles(config: ResolvedSpicetifyConfig): string[] {
     return config.schemes ? [config.schemes] : [];
   }
   if (config.type === "custom-app") {
-    return [config.entry.extension, config.icon.default, config.icon.active].filter(
-      (file): file is string => Boolean(file),
-    );
+    return [
+      ...getCustomAppExtensionEntries(config.entry),
+      ...getCustomAppSubfileEntries(config.entry),
+      config.icon.default,
+      config.icon.active,
+    ].filter((file): file is string => Boolean(file));
   }
   return [];
+}
+
+function stripBundleCssMarkers(bundle: Rolldown.OutputBundle): void {
+  for (const item of Object.values(bundle)) {
+    if (item.type !== "asset" || !item.fileName.endsWith(".css")) continue;
+    const source =
+      typeof item.source === "string" ? item.source : Buffer.from(item.source).toString("utf8");
+    const cleaned = stripViteCssMarkers(source);
+    if (cleaned !== source) {
+      item.source = cleaned;
+    }
+  }
+}
+
+function emitThemeSchemesAsset(
+  ctx: {
+    error: (message: string) => never;
+    emitFile: (file: { type: "asset"; fileName: string; source: string }) => void;
+  },
+  config: Extract<ResolvedSpicetifyConfig, { type: "theme" }>,
+  logger: ReturnType<typeof createLogger>,
+): void {
+  if (!config.schemes) return;
+  let rawSchemes: string;
+  try {
+    rawSchemes = readFileSync(config.schemes, "utf-8");
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    ctx.error(`Failed to read color.ini at "${config.schemes}": ${message}`);
+  }
+  const parsed = parseColorIni(rawSchemes, config.schemes);
+  for (const warn of parsed.warnings) {
+    logger.warn(formatColorIniDiagnostic(warn));
+  }
+  if (!parsed.ok) {
+    ctx.error(
+      `Invalid color.ini:\n${parsed.errors.map((e) => `  - ${formatColorIniDiagnostic(e)}`).join("\n")}`,
+    );
+  }
+  const missingSchemeWarning = getMissingColorSchemeWarning(
+    config.colorScheme,
+    parsed,
+    config.schemes,
+  );
+  if (missingSchemeWarning) {
+    logger.warn(missingSchemeWarning);
+  }
+
+  ctx.emitFile({
+    type: "asset",
+    fileName: "color.ini",
+    source: rawSchemes,
+  });
 }
 
 export function spicetifyOutputPlugin({
@@ -78,6 +208,7 @@ export function spicetifyOutputPlugin({
   emitManifest = false,
 }: SpicetifyOutputOptions): Plugin {
   const logger = createLogger("vite:spicetify");
+  let viteRoot = process.cwd();
   let hasConfigured = false;
   let hasAppliedOnce = false;
   let spDestDir: string | undefined;
@@ -92,86 +223,76 @@ export function spicetifyOutputPlugin({
     return { config, copy, apply, identifier };
   };
 
+  const handleMissingSpicetify = (err: unknown): boolean => {
+    if ((err as NodeJS.ErrnoException)?.code !== "ENOENT") return false;
+    spicetifyMissing = true;
+    hasConfigured = true;
+    logger.warn("Spicetify CLI not found, skipping copy/apply.");
+    return true;
+  };
+
+  const ensureCopyDestDir = (
+    config: ResolvedSpicetifyConfig,
+    identifier: string,
+  ): string | undefined => {
+    if (spDestDir) return spDestDir;
+    try {
+      spDestDir = resolveDestinationDir(config.type, identifier, config.verbose);
+      return spDestDir;
+    } catch (err) {
+      if (handleMissingSpicetify(err)) return undefined;
+      throw err;
+    }
+  };
+
+  const ensureApplyConfigured = async (
+    config: ResolvedSpicetifyConfig,
+    identifier: string,
+    watchMode: boolean,
+  ): Promise<boolean> => {
+    if (hasConfigured) return true;
+    try {
+      await setupSpicetifyApply(config, identifier, logger, {
+        registerSignalCleanup: watchMode,
+        onSignalCleanup: (unregister) => {
+          unregisterSignalCleanup?.();
+          unregisterSignalCleanup = unregister;
+        },
+      });
+      hasConfigured = true;
+      return true;
+    } catch (err) {
+      if (handleMissingSpicetify(err)) return false;
+      throw err;
+    }
+  };
+
   return {
     name: "spicetify:output",
     apply: "build",
     enforce: "post",
 
-    async buildStart() {
-      const { config, copy, apply, identifier } = resolveBehavior();
+    configResolved(resolved) {
+      viteRoot = resolved.root;
+    },
+
+    buildStart() {
+      const { config } = resolveBehavior();
       for (const watchFile of getOutputWatchFiles(config)) {
         this.addWatchFile(watchFile);
       }
-
-      if (hasConfigured) return;
-
-      if (env.skipSpicetify) {
+      if (env.skipSpicetify && !hasConfigured) {
         logger.info(pc.yellow("Skipping Spicetify operations..."));
         hasConfigured = true;
-        return;
-      }
-
-      if (!copy && !apply) {
-        hasConfigured = true;
-        return;
-      }
-
-      try {
-        if (copy) spDestDir = resolveDestinationDir(config.type, identifier);
-        if (apply) {
-          await setupSpicetifyApply(config, identifier, logger, {
-            registerSignalCleanup: this.meta.watchMode,
-            onSignalCleanup: (unregister) => {
-              unregisterSignalCleanup?.();
-              unregisterSignalCleanup = unregister;
-            },
-          });
-        }
-        hasConfigured = true;
-      } catch (err) {
-        if ((err as NodeJS.ErrnoException)?.code === "ENOENT") {
-          spicetifyMissing = true;
-          hasConfigured = true;
-          logger.warn("Spicetify CLI not found, skipping copy/apply.");
-          return;
-        }
-        throw err;
       }
     },
 
-    generateBundle() {
-      const config = getConfig();
-      if (config.type === "theme" && config.schemes) {
-        let rawSchemes: string;
-        try {
-          rawSchemes = readFileSync(config.schemes, "utf-8");
-        } catch (err) {
-          const message = err instanceof Error ? err.message : String(err);
-          this.error(`Failed to read color.ini at "${config.schemes}": ${message}`);
-        }
-        const parsed = parseColorIni(rawSchemes, config.schemes);
-        for (const warn of parsed.warnings) {
-          logger.warn(formatColorIniDiagnostic(warn));
-        }
-        if (!parsed.ok) {
-          this.error(
-            `Invalid color.ini:\n${parsed.errors.map((e) => `  - ${formatColorIniDiagnostic(e)}`).join("\n")}`,
-          );
-        }
-        const missingSchemeWarning = getMissingColorSchemeWarning(
-          config.colorScheme,
-          parsed,
-          config.schemes,
-        );
-        if (missingSchemeWarning) {
-          logger.warn(missingSchemeWarning);
-        }
+    generateBundle(_, bundle) {
+      stripBundleCssMarkers(bundle);
 
-        this.emitFile({
-          type: "asset",
-          fileName: "color.ini",
-          source: rawSchemes,
-        });
+      const config = getConfig();
+      if (config.type === "theme") {
+        emitThemeSchemesAsset(this, config, logger);
       }
 
       if (!emitManifest || config.type !== "custom-app") return;
@@ -179,21 +300,24 @@ export function spicetifyOutputPlugin({
       this.emitFile({
         type: "asset",
         fileName: "manifest.json",
-        source: createManifestSource(config),
+        source: createManifestSource(config, viteRoot),
       });
     },
 
     async writeBundle(_, bundle) {
-      const { copy, apply } = resolveBehavior();
-      if (env.skipSpicetify || spicetifyMissing || (!copy && !apply)) return;
+      const { config, copy, apply, identifier } = resolveBehavior();
+      const disabled = env.skipSpicetify || isSpicetifySideEffectsDisabled() || spicetifyMissing;
+      if (disabled || (!copy && !apply)) return;
 
-      if (copy && spDestDir && !(await copyBundleFiles(bundle, spDestDir, logger))) {
-        return;
+      if (copy) {
+        const destDir = ensureCopyDestDir(config, identifier);
+        if (!destDir || !(await copyBundleFiles(bundle, destDir, logger))) return;
       }
 
       if (!apply) return;
+      if (!(await ensureApplyConfigured(config, identifier, this.meta.watchMode))) return;
       if (this.meta.watchMode && hasAppliedOnce) return;
-      if (applySpicetifyChanges(logger, getConfig().verbose)) {
+      if (applySpicetifyChanges(logger, config.verbose)) {
         hasAppliedOnce = true;
       }
     },

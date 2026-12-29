@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { basename, resolve } from "node:path";
+import { basename, extname, relative, resolve } from "node:path";
 
 import { globSync } from "tinyglobby";
 import * as v from "valibot";
@@ -21,8 +21,9 @@ import {
 } from "@/config/schema";
 import { SPICETIFY_EXTERNALS } from "@/constants";
 import { isHttpUrl } from "@/marketplace/schema";
-import { pc } from "@/utils/common";
+import { pc, urlSlugify } from "@/utils/common";
 import { createLogger } from "@/utils/logger";
+import { isPathInsideDir, normalizePosix } from "@/utils/path";
 
 const logger = createLogger("config");
 
@@ -117,9 +118,138 @@ function resolveActiveIcon(cwd: string): string | undefined {
   return findFirstGlobMatch(ICON_ACTIVE_GLOBS, cwd);
 }
 
+function allocateUniqueFileName(
+  baseName: string,
+  ext: string,
+  usedNamesLower: Set<string>,
+): string {
+  let candidate = `${baseName}.${ext}`;
+  let suffix = 2;
+  while (usedNamesLower.has(candidate.toLowerCase())) {
+    candidate = `${baseName}-${suffix}.${ext}`;
+    suffix += 1;
+  }
+  usedNamesLower.add(candidate.toLowerCase());
+  return candidate;
+}
+
+function createUsedNamesSet(seed?: Iterable<string>): Set<string> {
+  const used = new Set<string>(["index.js", "manifest.json", "style.css"]);
+  if (seed) {
+    for (const item of seed) {
+      used.add(item.toLowerCase());
+    }
+  }
+  return used;
+}
+
+export type CustomAppExtraEntryOutput = {
+  entry: string;
+  fileName: string;
+};
+
+export function getCustomAppExtensionEntries(
+  entry: Extract<ResolvedSpicetifyConfig, { type: "custom-app" }>["entry"],
+): string[] {
+  if (!entry.extension) return [];
+  return Array.isArray(entry.extension) ? entry.extension : [entry.extension];
+}
+
+export function getCustomAppSubfileEntries(
+  entry: Extract<ResolvedSpicetifyConfig, { type: "custom-app" }>["entry"],
+): string[] {
+  return entry.subfiles ?? [];
+}
+
+/**
+ * Resolves output filenames for custom-app startup extensions.
+ * Note: a single string `entry.extension` always emits `extension.<ext>`, whereas
+ * an array `entry.extension` (including a 1-element array) emits `<slugified-stem>.<ext>`.
+ */
+export function resolveCustomAppExtensionOutputs(
+  config: Extract<ResolvedSpicetifyConfig, { type: "custom-app" }>,
+  extOverride?: "js" | "mjs",
+): CustomAppExtraEntryOutput[] {
+  const entries = getCustomAppExtensionEntries(config.entry);
+  if (entries.length === 0) return [];
+
+  const ext = extOverride ?? getOutputFormatInfo(config.format).ext;
+  if (!Array.isArray(config.entry.extension)) {
+    return [{ entry: entries[0]!, fileName: `extension.${ext}` }];
+  }
+
+  const usedNames = createUsedNamesSet();
+  return entries.map((entryPath) => {
+    const stem = basename(entryPath, extname(entryPath));
+    const baseName = urlSlugify(stem) || "extension";
+    return {
+      entry: entryPath,
+      fileName: allocateUniqueFileName(baseName, ext, usedNames),
+    };
+  });
+}
+
+export function resolveCustomAppSubfileOutputs(
+  config: Extract<ResolvedSpicetifyConfig, { type: "custom-app" }>,
+  root: string,
+  usedNamesSeed?: Iterable<string>,
+): CustomAppExtraEntryOutput[] {
+  const entries = getCustomAppSubfileEntries(config.entry);
+  if (entries.length === 0) return [];
+
+  const resolvedRoot = resolve(root);
+  const usedNames = createUsedNamesSet(usedNamesSeed);
+
+  return entries.map((entryPath) => {
+    const isInsideRoot = isPathInsideDir(resolvedRoot, entryPath);
+    const stem = basename(entryPath, extname(entryPath));
+
+    let baseWithoutExt: string;
+    if (isInsideRoot) {
+      const rel = normalizePosix(relative(resolvedRoot, entryPath));
+      const extLength = extname(rel).length;
+      baseWithoutExt = extLength > 0 ? rel.slice(0, -extLength) : rel;
+    } else {
+      baseWithoutExt = `subfiles/${urlSlugify(stem) || "subfile"}`;
+    }
+
+    return {
+      entry: entryPath,
+      fileName: allocateUniqueFileName(baseWithoutExt, "js", usedNames),
+    };
+  });
+}
+
+function validateUniqueCustomAppEntries(
+  config: Extract<ResolvedSpicetifyConfig, { type: "custom-app" }>,
+): void {
+  const seen = new Map<string, string>();
+  const register = (entryPath: string, role: string) => {
+    const key = normalizePosix(resolve(entryPath));
+    const existing = seen.get(key);
+    if (existing) {
+      throw new Error(
+        `Duplicate custom-app entry "${entryPath}" is listed in both ${existing} and ${role}.`,
+      );
+    }
+    seen.set(key, role);
+  };
+
+  register(config.entry.app, "entry.app");
+  for (const extEntry of getCustomAppExtensionEntries(config.entry)) {
+    register(extEntry, "entry.extension");
+  }
+  for (const subfileEntry of getCustomAppSubfileEntries(config.entry)) {
+    register(subfileEntry, "entry.subfiles");
+  }
+}
+
 function detectReact(
   pkg: PackageMeta,
-  entry: string | { js: string; css: string } | { extension?: string; app: string },
+  entry:
+    | string
+    | { js: string; css: string }
+    | { extension?: string | string[]; subfiles?: string[]; app: string },
 ): boolean {
   const hasReactDep = [pkg.dependencies, pkg.devDependencies, pkg.peerDependencies].some((deps) =>
     Boolean(deps?.react),
@@ -131,7 +261,15 @@ function detectReact(
       ? [entry]
       : "js" in entry
         ? [entry.js]
-        : [entry.app, entry.extension].filter((p): p is string => Boolean(p));
+        : [
+            entry.app,
+            ...(Array.isArray(entry.extension)
+              ? entry.extension
+              : entry.extension
+                ? [entry.extension]
+                : []),
+            ...(entry.subfiles ?? []),
+          ];
 
   return entryPaths.some((p) => /\.[tj]sx$/.test(p));
 }
@@ -205,7 +343,16 @@ function resolveEntryPaths(
   }
   return {
     app: resolve(cwd, entry.app),
-    ...(entry.extension ? { extension: resolve(cwd, entry.extension) } : {}),
+    ...(entry.extension
+      ? {
+          extension: Array.isArray(entry.extension)
+            ? entry.extension.map((extEntry) => resolve(cwd, extEntry))
+            : resolve(cwd, entry.extension),
+        }
+      : {}),
+    ...(entry.subfiles
+      ? { subfiles: entry.subfiles.map((subfileEntry) => resolve(cwd, subfileEntry)) }
+      : {}),
   };
 }
 
@@ -240,7 +387,12 @@ export function resolveSpicetifyConfig(
   assignTypeSpecificOptions(type, cwd, options, candidate);
 
   const result = v.safeParse(ResolvedConfigSchema, candidate);
-  if (result.success) return result.output;
+  if (result.success) {
+    if (result.output.type === "custom-app") {
+      validateUniqueCustomAppEntries(result.output);
+    }
+    return result.output;
+  }
 
   logger.error(pc.red("Invalid Spicetify plugin configuration:"));
   result.issues.forEach((issue) => {

@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -90,5 +90,53 @@ describe("updateTypes", () => {
     expect(readFileSync(join(dir, "src/types/spicetify.d.ts"), "utf8")).toContain(
       'const React: typeof import("react");',
     );
+    expect(logMock.warn).toHaveBeenCalledWith(expect.stringContaining("const ReactJSX: any;"));
+  });
+
+  it("rejects oversized responses via Content-Length and streamed chunks", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "sc-types-size-"));
+    tempDirs.push(dir);
+    const chunk = new Uint8Array(3 * 1024 * 1024);
+
+    vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        new Response("tiny", {
+          status: 200,
+          headers: { "content-length": String(6 * 1024 * 1024) },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          new ReadableStream({
+            start(controller) {
+              controller.enqueue(chunk);
+              controller.enqueue(chunk);
+              controller.close();
+            },
+          }),
+          { status: 200 },
+        ),
+      );
+
+    const errors = await updateTypes(false, dir);
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toMatch(/too large/i);
+    expect(errors[0]).toMatch(/byte limit/i);
+    expect(existsSync(join(dir, "src/types/spicetify.d.ts"))).toBe(false);
+  });
+
+  it("fails instead of writing unpatched types when no React replacements match", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "sc-types-nomatch-"));
+    tempDirs.push(dir);
+    const makeUnrelated = () => new Response("declare const unrelated: string;", { status: 200 });
+
+    vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(makeUnrelated())
+      .mockResolvedValueOnce(makeUnrelated());
+
+    const errors = await updateTypes(false, dir);
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toMatch(/Expected Spicetify React declarations/);
+    expect(existsSync(join(dir, "src/types/spicetify.d.ts"))).toBe(false);
   });
 });

@@ -31,6 +31,8 @@
       "tagNamePreference": {}
     }
   },
-  "globals": {},
+  "globals": {
+    "Spicetify": "readonly"
+  },
   "ignorePatterns": ["dist/**", "src/types/**"]
 }

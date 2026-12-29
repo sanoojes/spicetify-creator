@@ -59,7 +59,7 @@ function buildColorIniClientPayload(options: {
   }
 
   const parseResult = parseColorIni(options.source, options.filePath ?? undefined);
-  const cssByScheme: Record<string, string> = {};
+  const cssByScheme: Record<string, string> = Object.create(null);
   for (const [schemeName, entries] of Object.entries(parseResult.schemes)) {
     cssByScheme[schemeName] = renderSchemeCss(entries);
   }
@@ -172,7 +172,8 @@ export function colorIniHmrPlugin(
       devServer = server;
       watchedSchemesPath = undefined;
 
-      server.environments.client.hot.on("spicemod:color-scheme-select", (data) => {
+      const clientHot = server.environments.client.hot;
+      const onSchemeSelect = (data: unknown) => {
         if (
           data &&
           typeof data === "object" &&
@@ -181,7 +182,8 @@ export function colorIniHmrPlugin(
         ) {
           serverSelectedScheme = data.scheme;
         }
-      });
+      };
+      clientHot.on("spicemod:color-scheme-select", onSchemeSelect);
 
       const handleAddOrUnlink = (event: "add" | "unlink") => (changedPath: string) => {
         const cfg = getConfig();
@@ -218,6 +220,10 @@ export function colorIniHmrPlugin(
       detachWatcher = () => {
         server.watcher.off("add", onAdd);
         server.watcher.off("unlink", onUnlink);
+        const maybeOff = (
+          clientHot as { off?: (event: string, listener: (data: unknown) => void) => void }
+        ).off;
+        maybeOff?.call(clientHot, "spicemod:color-scheme-select", onSchemeSelect);
       };
       server.httpServer?.once("close", cleanupWatcher);
     },

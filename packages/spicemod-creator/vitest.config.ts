@@ -11,8 +11,8 @@ export default defineConfig({
   },
   test: {
     name: "@spicemod/creator",
-    include: ["**/tests/*.ts"],
-    exclude: ["**/node_modules/**", "**/dist/**", "**/templates/**"],
+    include: ["**/tests/**/*.ts"],
+    exclude: ["**/node_modules/**", "**/dist/**", "**/templates/**", "**/tests/helpers/**"],
     expect: {
       requireAssertions: true,
     },

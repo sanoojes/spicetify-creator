@@ -1,5 +1,14 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import {
+  closeSync,
+  existsSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 
 import { globSync } from "tinyglobby";
@@ -28,8 +37,9 @@ import {
   type MarketplaceManifestMode,
   type ResolvedMarketplaceOptions,
 } from "@/marketplace/schema";
-import { normalizePosix, urlSlugify } from "@/utils/common";
+import { urlSlugify } from "@/utils/common";
 import { mkdirp } from "@/utils/fs";
+import { isPathInsideDir, normalizePosix } from "@/utils/path";
 
 export type ResolveMarketplaceInput = {
   config: ResolvedSpicetifyConfig;
@@ -95,7 +105,7 @@ function detectGitBranch(repoRoot: string): string | undefined {
 function isGitIgnored(absPath: string, repoRoot: string): boolean {
   if (!existsSync(join(repoRoot, ".git"))) return false;
   try {
-    const result = spawnSync("git", ["check-ignore", "-q", absPath], {
+    const result = spawnSync("git", ["check-ignore", "-q", "--", absPath], {
       cwd: repoRoot,
       stdio: "ignore",
     });
@@ -165,7 +175,7 @@ function resolveLocalOrUrlPath(
 
 function toRepoRelativePath(absPath: string, repoRoot: string, field: string): string {
   const rel = normalizePosix(relative(repoRoot, absPath));
-  if (!rel || rel === "." || rel === ".." || rel.startsWith("../") || isAbsolute(rel)) {
+  if (!rel || rel === "." || !isPathInsideDir(repoRoot, absPath)) {
     throw new Error(
       `Marketplace "${field}" path "${absPath}" must be inside repository root "${repoRoot}".`,
     );
@@ -395,6 +405,46 @@ function resolveMarketplaceTags(
   return tags && tags.length > 0 ? tags : undefined;
 }
 
+function resolveMarketplaceName(
+  config: ResolvedSpicetifyConfig,
+  opts: ResolvedMarketplaceOptions | undefined,
+): string {
+  const rawName = opts?.name ?? getEnName(config.name);
+  return config.type === "extension" ? normalizeExtensionName(rawName) : rawName;
+}
+
+function resolveMarketplaceAuthors(
+  explicit: MarketplaceAuthor[] | undefined,
+  pkg: PackageMeta,
+  rootPkg: PackageMeta | undefined,
+): MarketplaceAuthor[] | undefined {
+  if (explicit) return explicit.length > 0 ? explicit : undefined;
+  for (const candidate of [pkg, rootPkg]) {
+    if (!candidate) continue;
+    const parsed = parsePackageAuthors(candidate);
+    if (parsed) return parsed;
+  }
+  return undefined;
+}
+
+function detectCommonResource(
+  ctx: MarketplaceResolveContext,
+  field: string,
+  explicit: string | undefined,
+  globs: string[],
+): string | undefined {
+  const { input, repoRoot, warnings, errors } = ctx;
+  return resolveFieldResource({
+    field,
+    explicit,
+    detectedAbs: explicit ? undefined : findInProjectOrRepo(globs, input.viteRoot, repoRoot),
+    viteRoot: input.viteRoot,
+    repoRoot,
+    warnings,
+    errors,
+  });
+}
+
 function resolveCommonMarketplaceFields(ctx: MarketplaceResolveContext): Record<string, unknown> {
   const { input, repoRoot, warnings, errors } = ctx;
   const { config, viteRoot } = input;
@@ -402,51 +452,19 @@ function resolveCommonMarketplaceFields(ctx: MarketplaceResolveContext): Record<
   const pkg = getPackageMeta(viteRoot);
   const rootPkg = repoRoot !== viteRoot ? getPackageMeta(repoRoot) : undefined;
 
-  const rawName = opts?.name ?? getEnName(config.name);
-  const name = config.type === "extension" ? normalizeExtensionName(rawName) : rawName;
-  const description = resolveMarketplaceDescription(
-    opts?.description,
-    pkg,
-    rootPkg,
-    warnings,
-    errors,
-  );
+  const fields: Record<string, unknown> = {
+    name: resolveMarketplaceName(config, opts),
+    description: resolveMarketplaceDescription(opts?.description, pkg, rootPkg, warnings, errors),
+    preview: detectCommonResource(ctx, "preview", opts?.preview, PREVIEW_GLOBS),
+    readme: detectCommonResource(ctx, "readme", opts?.readme, README_GLOBS),
+  };
 
-  const detectResource = (field: string, explicit: string | undefined, globs: string[]) =>
-    resolveFieldResource({
-      field,
-      explicit,
-      detectedAbs: explicit ? undefined : findInProjectOrRepo(globs, viteRoot, repoRoot),
-      viteRoot,
-      repoRoot,
-      warnings,
-      errors,
-    });
-
-  const preview = detectResource("preview", opts?.preview, PREVIEW_GLOBS);
-  const readme = detectResource("readme", opts?.readme, README_GLOBS);
   const branch = resolveMarketplaceBranch(opts?.branch, repoRoot);
-  let authors = opts?.authors;
-  if (!authors) {
-    for (const candidate of [pkg, rootPkg]) {
-      if (!candidate) continue;
-      const parsed = parsePackageAuthors(candidate);
-      if (parsed) {
-        authors = parsed;
-        break;
-      }
-    }
-  }
+  const authors = resolveMarketplaceAuthors(opts?.authors, pkg, rootPkg);
   const tags = resolveMarketplaceTags(opts?.tags, pkg, rootPkg);
 
-  const fields: Record<string, unknown> = {
-    name,
-    description,
-    preview,
-    readme,
-  };
   if (branch) fields.branch = branch;
-  if (authors && authors.length > 0) fields.authors = authors;
+  if (authors) fields.authors = authors;
   if (tags) fields.tags = tags;
 
   return fields;
@@ -640,6 +658,7 @@ export function composeManifestDocument(
     upsertEntry(entries, extra);
   }
 
+  entries.sort(compareMarketplaceEntries);
   return entries.length === 1 ? entries[0]! : entries;
 }
 
@@ -692,27 +711,13 @@ export function validateMarketplaceManifestFile(
   const isArray = Array.isArray(parsed);
   rawEntries.forEach((rawEntry, index) => {
     const prefix = isArray ? `[${index}]` : "";
-    const fieldPrefix = isArray ? `${prefix}.` : "";
     const result = parseMarketplaceEntry(rawEntry);
     if (!result.success) {
       errors.push(...formatValiIssues(result.issues, prefix));
       return;
     }
 
-    const record = result.output as Record<string, unknown>;
-    for (const field of RESOURCE_FIELDS) {
-      const value = record[field];
-      if (typeof value !== "string" || isHttpUrl(value)) continue;
-      const absTarget = resolve(repoRoot, value);
-      const label = `${fieldPrefix}${field}`;
-      if (!existsSync(absTarget)) {
-        errors.push(`${label}: referenced file "${value}" does not exist at ${absTarget}`);
-      } else if (isGitIgnored(absTarget, repoRoot)) {
-        warnings.push(
-          `${label}: "${value}" is matched by .gitignore and will not be available on GitHub unless published.`,
-        );
-      }
-    }
+    validateEntryResources(result.output, repoRoot, prefix, errors, warnings);
   });
 
   return {
@@ -729,9 +734,26 @@ export function writeMarketplaceManifestFile(
 ): string {
   const content = serializeManifestDocument(doc);
   mkdirp(dirname(outFileAbs));
-  const tmpPath = `${outFileAbs}.tmp-${process.pid}-${Math.random().toString(36).slice(2, 8)}`;
-  writeFileSync(tmpPath, content, "utf8");
-  renameSync(tmpPath, outFileAbs);
+  const tmpPath = `${outFileAbs}.tmp-${process.pid}-${randomBytes(8).toString("hex")}`;
+  let created = false;
+  let renamed = false;
+  try {
+    const fd = openSync(tmpPath, "wx");
+    created = true;
+    try {
+      writeFileSync(fd, content, "utf8");
+    } finally {
+      closeSync(fd);
+    }
+    renameSync(tmpPath, outFileAbs);
+    renamed = true;
+  } finally {
+    if (created && !renamed) {
+      try {
+        unlinkSync(tmpPath);
+      } catch {}
+    }
+  }
   return content;
 }
 
@@ -778,6 +800,12 @@ function readWorkspaceGlobs(repoRoot: string): string[] {
   return [];
 }
 
+function escapeGlobPath(value: string): string {
+  return normalizePosix(value)
+    .replace(/\/+$/, "")
+    .replace(/[*?()[\]{}!+@]/g, "\\$&");
+}
+
 function validateEntryResources(
   entry: MarketplaceManifestEntry,
   repoRoot: string,
@@ -791,13 +819,57 @@ function validateEntryResources(
     if (typeof value !== "string" || isHttpUrl(value)) continue;
     const absTarget = resolve(repoRoot, value);
     const label = prefix ? `${prefix}.${field}` : field;
-    if (!existsSync(absTarget)) {
+    if (!isPathInsideDir(repoRoot, absTarget)) {
+      errors.push(`${label}: referenced path "${value}" escapes repository root "${repoRoot}".`);
+    } else if (!existsSync(absTarget)) {
       errors.push(`${label}: referenced file "${value}" does not exist at ${absTarget}`);
     } else if (isGitIgnored(absTarget, repoRoot)) {
       warnings.push(
         `${label}: "${value}" is matched by .gitignore and will not be available on GitHub unless published.`,
       );
     }
+  }
+}
+
+function collectFragmentEntriesFromFile(params: {
+  file: string;
+  repoRoot: string;
+  seen: Map<string, string>;
+  entries: MarketplaceManifestEntry[];
+  errors: string[];
+  warnings: string[];
+}): void {
+  const { file, repoRoot, seen, entries, errors, warnings } = params;
+  const relFile = normalizePosix(relative(repoRoot, file));
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(readFileSync(file, "utf8")) as unknown;
+  } catch (err) {
+    errors.push(`${relFile}: invalid JSON: ${err instanceof Error ? err.message : String(err)}`);
+    return;
+  }
+
+  const list = Array.isArray(parsed) ? parsed : [parsed];
+  for (const [idx, rawEntry] of list.entries()) {
+    const checked = parseMarketplaceEntry(rawEntry);
+    const label = list.length > 1 ? `${relFile}[${idx}]` : relFile;
+    if (!checked.success) {
+      errors.push(...formatValiIssues(checked.issues, label));
+      continue;
+    }
+
+    const entry = checked.output;
+    const key = `${getEntryType(entry)}:${entry.name}`;
+    const existingSource = seen.get(key);
+    if (existingSource) {
+      errors.push(
+        `${label}: duplicate ${getEntryType(entry)} entry "${entry.name}" (already defined in ${existingSource}).`,
+      );
+      continue;
+    }
+    seen.set(key, label);
+    validateEntryResources(entry, repoRoot, label, errors, warnings);
+    entries.push(entry);
   }
 }
 
@@ -824,15 +896,28 @@ export function collectWorkspaceManifestFragments(
     };
   }
 
+  const safeOutDir = escapeGlobPath(outDir);
+  if (isAbsolute(outDir) || safeOutDir.split("/").includes("..")) {
+    return {
+      outFileAbs,
+      repoRoot,
+      fragmentFiles: [],
+      warnings,
+      errors: [`Invalid --out-dir "${outDir}": must be a relative path inside the workspace.`],
+    };
+  }
+
   const patterns = workspaceGlobs.map((ws) => {
-    const normalized = ws.replace(/\\/g, "/").replace(/\/+$/, "");
-    return `${normalized}/${outDir}/${MARKETPLACE_FRAGMENT_FILE}`;
+    const normalized = normalizePosix(ws).replace(/\/+$/, "");
+    return `${normalized}/${safeOutDir}/${MARKETPLACE_FRAGMENT_FILE}`;
   });
   const fragmentFiles = globSync(patterns, {
     cwd: repoRoot,
     absolute: true,
     ignore: ["**/node_modules/**"],
-  }).sort();
+  })
+    .filter((file) => isPathInsideDir(repoRoot, file))
+    .sort();
 
   if (fragmentFiles.length === 0) {
     return {
@@ -850,37 +935,7 @@ export function collectWorkspaceManifestFragments(
   const entries: MarketplaceManifestEntry[] = [];
 
   for (const file of fragmentFiles) {
-    const relFile = normalizePosix(relative(repoRoot, file));
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(readFileSync(file, "utf8")) as unknown;
-    } catch (err) {
-      errors.push(`${relFile}: invalid JSON: ${err instanceof Error ? err.message : String(err)}`);
-      continue;
-    }
-
-    const list = Array.isArray(parsed) ? parsed : [parsed];
-    for (const [idx, rawEntry] of list.entries()) {
-      const checked = parseMarketplaceEntry(rawEntry);
-      const label = list.length > 1 ? `${relFile}[${idx}]` : relFile;
-      if (!checked.success) {
-        errors.push(...formatValiIssues(checked.issues, label));
-        continue;
-      }
-
-      const entry = checked.output;
-      const key = `${getEntryType(entry)}:${entry.name}`;
-      const existingSource = seen.get(key);
-      if (existingSource) {
-        errors.push(
-          `${label}: duplicate ${getEntryType(entry)} entry "${entry.name}" (already defined in ${existingSource}).`,
-        );
-        continue;
-      }
-      seen.set(key, label);
-      validateEntryResources(entry, repoRoot, label, errors, warnings);
-      entries.push(entry);
-    }
+    collectFragmentEntriesFromFile({ file, repoRoot, seen, entries, errors, warnings });
   }
 
   if (errors.length > 0) {

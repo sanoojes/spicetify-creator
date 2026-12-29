@@ -14,23 +14,30 @@ on:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
   group: pages
   cancel-in-progress: false
 
 jobs:
+  ci:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+
   build:
+    needs: ci
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Check out repo
+        # TODO(pin-sha): pin actions/checkout@v7 to 40-char commit SHA
         uses: actions/checkout@v7
         with:
           persist-credentials: false
 
       - name: Install, build, and upload site
+        # TODO(pin-sha): pin withastro/action@v6 to 40-char commit SHA
         uses: withastro/action@v6
         with:
           package-manager: bun@1.4.5
@@ -41,10 +48,16 @@ jobs:
   deploy:
     needs: build
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - name: Deploy to GitHub Pages
         id: deployment
+        # TODO(pin-sha): pin actions/deploy-pages@v5 to 40-char commit SHA
         uses: actions/deploy-pages@v5

@@ -1,9 +1,12 @@
 import { cpSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 
+import * as v from "valibot";
+
 import { SPICETIFY_LINK } from "@/constants";
 import { env } from "@/env";
 import { mkdirp } from "@/utils/fs";
+import { validateColorScheme } from "@/utils/path";
 import { runSpice } from "@/utils/spicetify";
 import type { SpicetifyConfig } from "@/utils/spicetify/schema";
 
@@ -15,14 +18,30 @@ export type ThemeSettingsBackup = {
   previousInjectCss: string;
 };
 
-export function readBackupMetadata<T>(backupDir: string, metaFile: string): T | undefined {
+export const ThemeSettingsBackupFields = {
+  hadExistingDir: v.boolean(),
+  previousTheme: v.string(),
+  previousColorScheme: v.string(),
+  previousInjectThemeJs: v.string(),
+  previousInjectCss: v.string(),
+};
+
+export function readBackupMetadata<T>(
+  backupDir: string,
+  metaFile: string,
+  schema?: v.GenericSchema<unknown, T>,
+): T | undefined {
   const metaPath = resolve(backupDir, metaFile);
   if (!existsSync(metaPath)) return undefined;
+  let parsed: unknown;
   try {
-    return JSON.parse(readFileSync(metaPath, "utf8")) as T;
+    parsed = JSON.parse(readFileSync(metaPath, "utf8")) as unknown;
   } catch {
     return undefined;
   }
+  if (!schema) return parsed as T;
+  const checked = v.safeParse(schema, parsed);
+  return checked.success ? checked.output : undefined;
 }
 
 export function writeDirBackupSnapshot<T extends object>(
@@ -37,7 +56,7 @@ export function writeDirBackupSnapshot<T extends object>(
   if (hadExistingDir) {
     const filesDir = resolve(backupDir, "files");
     mkdirp(filesDir);
-    cpSync(destDir, filesDir, { recursive: true });
+    cpSync(destDir, filesDir, { recursive: true, dereference: false });
   }
 
   writeFileSync(resolve(backupDir, metaFile), JSON.stringify(meta, null, 2));
@@ -56,7 +75,7 @@ export function restoreDirBackupFiles(
     }
     rmSync(destDir, { recursive: true, force: true });
     mkdirp(destDir);
-    cpSync(backupFilesDir, destDir, { recursive: true });
+    cpSync(backupFilesDir, destDir, { recursive: true, dereference: false });
     return;
   }
 
@@ -100,9 +119,10 @@ export function applyThemeSpicetifyConfig(
   spiceConfig: SpicetifyConfig,
   verbose?: boolean,
 ): void {
+  const safeScheme = colorScheme ? validateColorScheme(colorScheme) : "";
   const execChecked = (args: string[]) => assertSpiceSuccess(args, runSpice(args, { verbose }));
   execChecked(["config", "current_theme", themeId]);
-  execChecked(["config", "color_scheme", colorScheme ?? ""]);
+  execChecked(["config", "color_scheme", safeScheme]);
   if (spiceConfig.Setting.inject_theme_js !== "1") {
     execChecked(["config", "inject_theme_js", "1"]);
   }
@@ -111,12 +131,22 @@ export function applyThemeSpicetifyConfig(
   }
 }
 
-export function restoreThemeSettings(themeId: string, meta: ThemeSettingsBackup | undefined): void {
-  const execChecked = (args: string[]) => assertSpiceSuccess(args, runSpice(args));
+export function restoreThemeSettings(
+  themeId: string,
+  meta: ThemeSettingsBackup | undefined,
+  verbose?: boolean,
+): void {
+  const execChecked = (args: string[]) => assertSpiceSuccess(args, runSpice(args, { verbose }));
+  const current = runSpice(["config", "current_theme"], { internal: true, verbose });
+  const activeTheme = current.status === 0 ? current.stdout?.trim() : undefined;
+
+  // Do not overwrite current_theme / color_scheme if the user switched themes mid-session.
+  if (activeTheme && activeTheme !== themeId) {
+    return;
+  }
 
   if (!meta) {
-    const current = runSpice(["config", "current_theme"]);
-    if (current.status === 0 && current.stdout?.trim() === themeId) {
+    if (activeTheme === themeId) {
       execChecked(["config", "current_theme", ""]);
       execChecked(["config", "color_scheme", ""]);
     }

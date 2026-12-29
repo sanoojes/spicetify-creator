@@ -1,5 +1,5 @@
-import "dotenv/config";
-
+// Reads process.env directly without loading `.env` files so importing the library or
+// Vite plugin has no side effects and `SPICETIFY_BIN` can never be hijacked by a repo `.env`.
 export const env = {
   get isDev() {
     return process.env.IS_DEV === "true";

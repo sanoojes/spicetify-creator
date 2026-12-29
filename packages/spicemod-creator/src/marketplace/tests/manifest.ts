@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
@@ -355,5 +355,110 @@ describe("marketplace/manifest", () => {
     );
     const dup = collectWorkspaceManifestFragments({ repoRoot, outFileAbs, write: false });
     expect(dup.errors.join("\n")).toMatch(/duplicate extension entry "shared"/);
+  });
+
+  it("enforces https://-only remote URLs and rejects Windows drive-relative paths", () => {
+    const repoRoot = createTempRepo({
+      "package.json": JSON.stringify({ name: "sec-ext", description: "Security check" }),
+      "src/app.ts": "export {};",
+      "README.md": "# Sec",
+      "preview.png": "png",
+      "dist/sec-ext.mjs": "export {};",
+    });
+
+    const httpMainCfg = resolveSpicetifyConfig(repoRoot, {
+      type: "extension",
+      marketplace: { main: "http://example.com/ext.js" },
+    });
+    expect(
+      resolveMarketplaceEntry({ config: httpMainCfg, viteRoot: repoRoot }).errors.join("\n"),
+    ).toMatch(/https:\/\//);
+
+    const httpBaseCfg = resolveSpicetifyConfig(repoRoot, {
+      type: "extension",
+      marketplace: { baseUrl: "http://example.com/spice" },
+    });
+    expect(
+      resolveMarketplaceEntry({ config: httpBaseCfg, viteRoot: repoRoot }).errors.join("\n"),
+    ).toMatch(/https:\/\//);
+
+    const badManifest = join(repoRoot, "bad-win-path.json");
+    writeFileSync(
+      badManifest,
+      JSON.stringify({
+        name: "win-path",
+        description: "Drive-relative path",
+        preview: "C:assets/preview.png",
+        readme: "README.md",
+        main: "dist/sec-ext.mjs",
+      }),
+    );
+    const check = validateMarketplaceManifestFile(badManifest, repoRoot);
+    expect(check.valid).toBe(false);
+    expect(check.errors.join("\n")).toMatch(/Windows drive prefix/);
+  });
+
+  it("sorts merged manifest entries deterministically, cleans temp files, and escapes glob chars in outDir", () => {
+    const repoRoot = createTempRepo({
+      "package.json": JSON.stringify({ name: "mono", private: true, workspaces: ["packages/*"] }),
+      "packages/app/preview.png": "png",
+      "packages/app/README.md": "# App",
+      [`packages/app/dist(1)/${MARKETPLACE_FRAGMENT_FILE}`]: JSON.stringify({
+        name: "app-b",
+        description: "App",
+        preview: "packages/app/preview.png",
+        readme: "packages/app/README.md",
+      }),
+    });
+
+    const manifestPath = join(repoRoot, "manifest.json");
+    writeFileSync(
+      manifestPath,
+      JSON.stringify([
+        {
+          name: "ext-z",
+          description: "Ext Z",
+          preview: "packages/app/preview.png",
+          readme: "packages/app/README.md",
+          main: "https://example.com/z.mjs",
+        },
+        {
+          name: "theme-a",
+          description: "Theme A",
+          preview: "packages/app/preview.png",
+          readme: "packages/app/README.md",
+          usercss: "https://example.com/user.css",
+          schemes: "https://example.com/color.ini",
+        },
+      ]),
+    );
+
+    const merged = composeManifestDocument(
+      {
+        name: "ext-a",
+        description: "Ext A",
+        preview: "packages/app/preview.png",
+        readme: "packages/app/README.md",
+        main: "https://example.com/a.mjs",
+      },
+      manifestPath,
+      { mode: "merge" },
+    );
+    expect(Array.isArray(merged)).toBe(true);
+    expect((merged as Array<{ name: string }>).map((e) => e.name)).toEqual([
+      "ext-a",
+      "ext-z",
+      "theme-a",
+    ]);
+
+    const collected = collectWorkspaceManifestFragments({
+      repoRoot,
+      outFileAbs: manifestPath,
+      outDir: "dist(1)",
+      write: true,
+    });
+    expect(collected.errors).toEqual([]);
+    expect(collected.fragmentFiles).toHaveLength(1);
+    expect(readdirSync(repoRoot).some((name) => name.includes(".tmp-"))).toBe(false);
   });
 });

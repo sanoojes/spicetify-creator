@@ -1,4 +1,5 @@
 import { writeFileSync } from "node:fs";
+import { builtinModules } from "node:module";
 import { join } from "node:path";
 
 import { version } from "@package.json" with { type: "json" };
@@ -54,7 +55,7 @@ const LINTERS: LinterTemplate = {
       "lint:fix": "oxlint --fix",
     },
     devDependencies: {
-      oxlint: "^1.43.0",
+      oxlint: "^1.97.0",
     },
   },
 };
@@ -102,12 +103,15 @@ export function createPackageJSON(options: Options): PackageJSON {
   };
 
   if (options.language === "ts") {
+    result.scripts = {
+      ...result.scripts,
+      typecheck: "tsc -b --noEmit",
+    };
     result.devDependencies = {
       ...result.devDependencies,
       typescript: "^6",
-      ...(options.packageManager === "bun"
-        ? { "@types/bun": "^1.4.5" }
-        : { "@types/node": "^26.6.11" }),
+      "@types/node": "^26.6.11",
+      ...(options.packageManager === "bun" ? { "@types/bun": "^1.4.5" } : {}),
     };
   }
 
@@ -147,12 +151,45 @@ export function writePackageJSON(packageJSON: PackageJSON, targetDir: string): v
   }
 }
 
+const MAX_PACKAGE_NAME_LENGTH = 214;
+const PACKAGE_SEGMENT_RE = /^[a-z0-9][a-z0-9._-]*$/;
+const RESERVED_NPM_NAMES = new Set([
+  "node_modules",
+  "favicon.ico",
+  ...builtinModules.map((mod) => mod.replace(/^node:/, "").toLowerCase()),
+]);
+
 export function validateProjectName(name: string | undefined) {
-  if (!name || !name.length) return "Project name is required";
+  if (!name || !name.trim().length) return "Project name is required";
 
-  const nameRegExp = /^(?:@[a-z0-9-*~][a-z0-9-*._~]*\/)?[a-z0-9-~][a-z0-9-._~]*$/;
-
-  if (!nameRegExp.test(name)) {
-    return "Invalid project name (must be lowercase and URL-friendly)";
+  if (name.length > MAX_PACKAGE_NAME_LENGTH) {
+    return `Invalid project name (must be at most ${MAX_PACKAGE_NAME_LENGTH} characters)`;
   }
+
+  if (name.includes("*")) {
+    return "Invalid project name (must not contain '*')";
+  }
+
+  if (name.startsWith("@")) {
+    const slashIdx = name.indexOf("/");
+    if (slashIdx <= 1 || slashIdx === name.length - 1 || name.indexOf("/", slashIdx + 1) !== -1) {
+      return "Invalid project name (scoped names must be '@scope/name')";
+    }
+    const scope = name.slice(1, slashIdx);
+    const pkg = name.slice(slashIdx + 1);
+    if (!PACKAGE_SEGMENT_RE.test(scope) || !PACKAGE_SEGMENT_RE.test(pkg)) {
+      return "Invalid project name (must be lowercase, URL-friendly, and not start with '.' or '_')";
+    }
+    return undefined;
+  }
+
+  if (!PACKAGE_SEGMENT_RE.test(name)) {
+    return "Invalid project name (must be lowercase, URL-friendly, and not start with '.' or '_')";
+  }
+
+  if (RESERVED_NPM_NAMES.has(name)) {
+    return `Invalid project name ("${name}" is a reserved npm or Node.js name)`;
+  }
+
+  return undefined;
 }

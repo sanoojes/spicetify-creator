@@ -10,8 +10,9 @@ import { DOCS_LINK, SPICETIFY_LINK, VALID_PROJECT_FILES } from "@/constants";
 import { createPackageJSON, validateProjectName, writePackageJSON } from "@/create/package";
 import { setupTemplateFiles } from "@/create/template";
 import type { PackageJSON } from "@/create/types/package";
+import { env } from "@/env";
 import { frameworkOptions, getTemplateOptions, languageOptions, linterOptions } from "@/metadata";
-import { normalizePosix, pc, urlSlugify } from "@/utils/common";
+import { pc, urlSlugify } from "@/utils/common";
 import { mkdirp } from "@/utils/fs";
 import { tryGitInit } from "@/utils/git";
 import { getOnline } from "@/utils/is-online";
@@ -21,12 +22,14 @@ import {
   type PackageManagerType,
   packageManagers,
 } from "@/utils/package-manager";
+import { normalizePosix } from "@/utils/path";
 import { updateTypes } from "@/utils/update-types";
 
 export type Options = {
   name: string;
   install: boolean;
   yes?: boolean;
+  nonInteractive?: boolean;
   disableGit: boolean;
   template: TemplateType;
   language: LanguageType;
@@ -35,198 +38,303 @@ export type Options = {
   packageManager: PackageManagerType;
 };
 
-export async function createProject(cwd: Path, options: CreateOptions) {
-  const skipPrompts = Boolean(options.yes);
+type CreateChoices = {
+  directory: string;
+  template: TemplateType;
+  framework: FrameworkType;
+  language: LanguageType;
+  linter: LinterType;
+  packageManager: PackageManagerType;
+  disableGit: boolean;
+};
 
-  const { directory, template, language, linter, framework, packageManager, disableGit } =
-    await p.group(
-      {
-        directory: async () => {
-          if (cwd) return normalizePosix(cwd);
-          if (skipPrompts) return "./";
+class PromptCancelledError extends Error {
+  constructor() {
+    super("Operation cancelled.");
+  }
+}
 
-          const defaultPath = "./";
-          return await p.text({
-            message: "Where would you like your project to be created?",
-            placeholder: `  (hit Enter to use '${defaultPath}')`,
-            defaultValue: defaultPath,
-          });
-        },
+function assertNotCancelled<T>(value: T): Exclude<T, symbol> {
+  if (p.isCancel(value)) {
+    throw new PromptCancelledError();
+  }
+  return value as Exclude<T, symbol>;
+}
 
-        force: async ({ results: { directory } }) => {
-          if (skipPrompts || !options.dirCheck || !directory) return;
+function listConflictingFiles(root: string): string[] {
+  return readdirSync(root).filter(
+    (file) => !VALID_PROJECT_FILES.has(file) && !file.endsWith(".iml"),
+  );
+}
 
-          const root = resolve(directory);
-          const rootStats = lstatSync(root, { throwIfNoEntry: false });
-          if (!rootStats) return;
+function formatConflictList(root: string, conflicts: string[]): string {
+  return conflicts
+    .map((file) => {
+      const stats = lstatSync(join(root, file), { throwIfNoEntry: false });
+      if (!stats) return file;
+      return stats.isDirectory() ? ` ${pc.blue(file)}/` : ` ${file}`;
+    })
+    .join("\n");
+}
 
-          const name = basename(root);
-          if (!rootStats.isDirectory()) {
-            p.cancel(`Target path ${pc.green(name)} already exists and is not a directory.`);
-            process.exit(1);
-          }
+async function validateTargetDirectory(
+  directory: string,
+  options: { dirCheck: boolean; force?: boolean; nonInteractive: boolean },
+): Promise<boolean> {
+  if (!options.dirCheck || options.force || !directory) return true;
 
-          const conflicts = readdirSync(root).filter(
-            (file) => !VALID_PROJECT_FILES.has(file) && !file.endsWith(".iml"),
-          );
+  const root = resolve(directory);
+  const rootStats = lstatSync(root, { throwIfNoEntry: false });
+  if (!rootStats) return true;
 
-          if (conflicts.length === 0) return;
+  const name = basename(root);
+  if (!rootStats.isDirectory()) {
+    throw new Error(`Target path ${pc.green(name)} already exists and is not a directory.`);
+  }
 
-          p.log.warn(`The directory ${pc.green(name)} contains files that could conflict:`);
+  const conflicts = listConflictingFiles(root);
+  if (conflicts.length === 0) return true;
 
-          const conflictList = conflicts
-            .map((file) => {
-              const stats = lstatSync(join(root, file), { throwIfNoEntry: false });
-              if (!stats) return file;
-              return stats.isDirectory() ? ` ${pc.blue(file)}/` : ` ${file}`;
-            })
-            .join("\n");
-
-          p.note(conflictList, "Potential Conflicts");
-
-          const force = await p.confirm({
-            message: `Directory is not empty. ${pc.yellow("Overwrite and continue?")}`,
-            initialValue: false,
-          });
-
-          if (p.isCancel(force) || !force) {
-            p.cancel("Operation cancelled.");
-            process.exit(0);
-          }
-        },
-
-        template: async () => {
-          if (options.type) return options.type;
-          if (skipPrompts) return "extension";
-
-          return await p.select({
-            message: "Select which type you want to create",
-            options: getTemplateOptions(),
-          });
-        },
-
-        framework: async ({ results }) => {
-          if (results.template === "custom-app") {
-            if (options.framework && options.framework !== "react") {
-              p.log.warn(
-                `Custom apps only support "react"; overriding --framework ${options.framework} with "react".`,
-              );
-            }
-            return "react";
-          }
-          if (options.framework) return options.framework;
-          if (skipPrompts) return "react";
-
-          return await p.select<FrameworkType>({
-            message: "Select which framework you want to choose",
-            options: frameworkOptions,
-          });
-        },
-
-        language: async () => {
-          if (options.language) return options.language;
-          if (skipPrompts) return "ts";
-          return await p.select<LanguageType>({
-            message: "Select which language you want to choose",
-            initialValue: "ts",
-            options: languageOptions,
-          });
-        },
-
-        linter: async () => {
-          if (options.linter) return options.linter;
-          if (skipPrompts) return "oxlint";
-          return await p.select({
-            message: "Select which linter you want to choose",
-            options: linterOptions,
-          });
-        },
-
-        packageManager: async () => {
-          if (options.packageManager) return options.packageManager;
-          const initialPackageManager = getPackageManager();
-          if (skipPrompts) return initialPackageManager;
-
-          return await p.select({
-            message: "Select which package manager you want to choose to install packages",
-            options: [
-              initialPackageManager,
-              ...packageManagers.filter((pm) => pm !== initialPackageManager),
-            ].map((value) => ({
-              value,
-              label: value,
-            })),
-            initialValue: initialPackageManager,
-          });
-        },
-
-        disableGit: async () => {
-          if (!options.git) return true;
-          if (skipPrompts) return false;
-
-          return !(await p.confirm({
-            message: "Initialize a Git repository?",
-            initialValue: true,
-          }));
-        },
-      },
-      {
-        onCancel: () => {
-          p.cancel("Operation cancelled.");
-          process.exit(0);
-        },
-      },
+  if (options.nonInteractive) {
+    throw new Error(
+      `Target directory "${name}" is not empty. Re-run with --force to overwrite conflicting files.`,
     );
+  }
 
-  const projectPath = resolve(directory);
+  p.log.warn(`The directory ${pc.green(name)} contains files that could conflict:`);
+  p.note(formatConflictList(root, conflicts), "Potential Conflicts");
+
+  const overwrite = assertNotCancelled(
+    await p.confirm({
+      message: `Directory is not empty. ${pc.yellow("Overwrite and continue?")}`,
+      initialValue: false,
+    }),
+  );
+
+  return overwrite;
+}
+
+async function resolveDirectory(
+  cwd: Path,
+  skipPrompts: boolean,
+  nonInteractive: boolean,
+): Promise<string> {
+  if (cwd) return normalizePosix(cwd);
+  if (skipPrompts || nonInteractive) return "./";
+
+  const defaultPath = "./";
+  return assertNotCancelled(
+    await p.text({
+      message: "Where would you like your project to be created?",
+      placeholder: `  (hit Enter to use '${defaultPath}')`,
+      defaultValue: defaultPath,
+    }),
+  );
+}
+
+async function resolveTemplateChoice(
+  options: CreateOptions,
+  skipPrompts: boolean,
+): Promise<TemplateType> {
+  if (options.type) return options.type;
+  if (skipPrompts) return "extension";
+
+  return assertNotCancelled(
+    await p.select({
+      message: "Select which type you want to create",
+      options: getTemplateOptions(),
+    }),
+  );
+}
+
+async function resolveFrameworkChoice(
+  template: TemplateType,
+  options: CreateOptions,
+  skipPrompts: boolean,
+): Promise<FrameworkType> {
+  if (template === "custom-app") {
+    if (options.framework && options.framework !== "react") {
+      p.log.warn(
+        `Custom apps only support "react"; overriding --framework ${options.framework} with "react".`,
+      );
+    }
+    return "react";
+  }
+  if (options.framework) return options.framework;
+  if (skipPrompts) return "react";
+
+  return assertNotCancelled(
+    await p.select<FrameworkType>({
+      message: "Select which framework you want to choose",
+      options: frameworkOptions,
+    }),
+  );
+}
+
+async function resolveLanguageChoice(
+  options: CreateOptions,
+  skipPrompts: boolean,
+): Promise<LanguageType> {
+  if (options.language) return options.language;
+  if (skipPrompts) return "ts";
+
+  return assertNotCancelled(
+    await p.select<LanguageType>({
+      message: "Select which language you want to choose",
+      initialValue: "ts",
+      options: languageOptions,
+    }),
+  );
+}
+
+async function resolveLinterChoice(
+  options: CreateOptions,
+  skipPrompts: boolean,
+): Promise<LinterType> {
+  if (options.linter) return options.linter;
+  if (skipPrompts) return "oxlint";
+
+  return assertNotCancelled(
+    await p.select({
+      message: "Select which linter you want to choose",
+      options: linterOptions,
+    }),
+  );
+}
+
+async function resolvePackageManagerChoice(
+  options: CreateOptions,
+  skipPrompts: boolean,
+): Promise<PackageManagerType> {
+  if (options.packageManager) return options.packageManager;
+  const initialPackageManager = getPackageManager();
+  if (skipPrompts) return initialPackageManager;
+
+  return assertNotCancelled(
+    await p.select({
+      message: "Select which package manager you want to choose to install packages",
+      options: [
+        initialPackageManager,
+        ...packageManagers.filter((pm) => pm !== initialPackageManager),
+      ].map((value) => ({
+        value,
+        label: value,
+      })),
+      initialValue: initialPackageManager,
+    }),
+  );
+}
+
+async function resolveDisableGitChoice(
+  options: CreateOptions,
+  nonInteractive: boolean,
+): Promise<boolean> {
+  if (!options.git) return true;
+  if (nonInteractive) return false;
+
+  return !assertNotCancelled(
+    await p.confirm({
+      message: "Initialize a Git repository?",
+      initialValue: true,
+    }),
+  );
+}
+
+async function collectCreateChoices(
+  cwd: Path,
+  options: CreateOptions,
+  nonInteractive: boolean,
+): Promise<CreateChoices | undefined> {
+  const skipPrompts = Boolean(options.yes);
+  const directory = await resolveDirectory(cwd, skipPrompts, nonInteractive);
+  const canProceed = await validateTargetDirectory(directory, {
+    dirCheck: options.dirCheck,
+    force: options.force,
+    nonInteractive,
+  });
+  if (!canProceed) {
+    throw new PromptCancelledError();
+  }
+
+  const template = await resolveTemplateChoice(options, skipPrompts);
+  const framework = await resolveFrameworkChoice(template, options, skipPrompts);
+  const language = await resolveLanguageChoice(options, skipPrompts);
+  const linter = await resolveLinterChoice(options, skipPrompts);
+  const packageManager = await resolvePackageManagerChoice(options, skipPrompts);
+  const disableGit = await resolveDisableGitChoice(options, nonInteractive);
+
+  return { directory, template, framework, language, linter, packageManager, disableGit };
+}
+
+async function resolveProjectName(
+  projectPath: string,
+  options: CreateOptions,
+  nonInteractive: boolean,
+): Promise<string> {
   const defaultPkgName = urlSlugify(basename(projectPath)) || "spicetify-app";
 
-  let projectName: string;
   if (options.name) {
     const validationError = validateProjectName(options.name);
     if (validationError) {
-      p.cancel(validationError);
-      process.exit(1);
+      throw new Error(validationError);
     }
-    projectName = options.name;
-  } else if (skipPrompts) {
-    projectName = defaultPkgName;
-  } else {
-    const promptedName = await p.text({
+    return options.name;
+  }
+  if (nonInteractive) {
+    return defaultPkgName;
+  }
+
+  return assertNotCancelled(
+    await p.text({
       message: "Confirm or enter the package name:",
       initialValue: defaultPkgName,
       validate: validateProjectName,
-    });
+    }),
+  );
+}
 
-    if (p.isCancel(promptedName)) {
+export async function createProject(cwd: Path, options: CreateOptions): Promise<boolean> {
+  const nonInteractive = Boolean(options.yes) || options.input === false || !process.stdin.isTTY;
+
+  let choices: CreateChoices | undefined;
+  let projectName: string;
+  try {
+    choices = await collectCreateChoices(cwd, options, nonInteractive);
+    if (!choices) return false;
+    projectName = await resolveProjectName(resolve(choices.directory), options, nonInteractive);
+  } catch (error) {
+    if (error instanceof PromptCancelledError) {
       p.cancel("Operation cancelled.");
-      process.exit(0);
+      return false;
     }
-    projectName = promptedName;
+    throw error;
   }
 
+  const projectPath = resolve(choices.directory);
   const opts: Options = {
     name: projectName,
-    template,
-    language,
-    linter,
-    framework: framework as FrameworkType,
-    packageManager,
-    disableGit,
+    template: choices.template,
+    language: choices.language,
+    linter: choices.linter,
+    framework: choices.framework,
+    packageManager: choices.packageManager,
+    disableGit: choices.disableGit,
     install: options.install,
     yes: options.yes,
+    nonInteractive,
   };
 
   const initialCwd = process.cwd();
-  let installed: boolean;
-  try {
-    installed = await create(projectPath, opts);
-  } catch {
-    process.exit(1);
+  const installed = await create(projectPath, opts);
+  if (installed === undefined) {
+    return false;
   }
 
-  p.log.success("Project created");
-  printGettingStarted(initialCwd, projectPath, opts.packageManager, installed);
+  if (!env.quiet) {
+    p.log.success("Project created");
+    printGettingStarted(initialCwd, projectPath, opts.packageManager, installed);
+  }
+  return true;
 }
 
 function printGettingStarted(
@@ -258,18 +366,30 @@ function printGettingStarted(
   p.note(lines.join("\n"), "Getting Started");
 }
 
-async function create(cwd: string, options: Options): Promise<boolean> {
-  const prevCwd = process.cwd();
-  const s = p.spinner();
+function initializeProjectGit(cwd: string, disableGit: boolean): void {
+  if (disableGit) {
+    if (!env.quiet) p.log.info("Skipping git initialization");
+    return;
+  }
+
+  if (tryGitInit(cwd)) {
+    if (!env.quiet) p.log.success("Initialized a git repository");
+  } else {
+    p.log.error("Failed to initialize git repository");
+  }
+}
+
+async function create(cwd: string, options: Options): Promise<boolean | undefined> {
+  const s = env.quiet ? null : p.spinner();
   let spinnerActive = false;
   try {
-    s.start(`Scaffolding ${options.template} files...`);
-    spinnerActive = true;
+    s?.start(`Scaffolding ${options.template} files...`);
+    spinnerActive = Boolean(s);
     mkdirp(cwd);
     setupTemplateFiles(options, cwd);
     const pkgJSON = createPackageJSON(options);
     writePackageJSON(pkgJSON, cwd);
-    s.stop("Scaffolded project files");
+    s?.stop("Scaffolded project files");
     spinnerActive = false;
 
     const typeErrors = await updateTypes(false, cwd);
@@ -278,39 +398,73 @@ async function create(cwd: string, options: Options): Promise<boolean> {
       p.log.warn("Run `sc update-types` inside the project to retry.");
     }
 
-    chdir(cwd);
-    const installed = await promptPackageInstallation(options, pkgJSON);
-
-    if (options.disableGit) {
-      p.log.info("Skipping git initialization");
-      return installed;
+    const installed = await promptPackageInstallation(cwd, options, pkgJSON);
+    if (installed === undefined) {
+      return undefined;
     }
 
-    const res = tryGitInit(cwd);
-    if (res) {
-      p.log.success("Initialized a git repository");
-    } else {
-      p.log.error("Failed to initialize git repository");
-    }
-
+    initializeProjectGit(cwd, options.disableGit);
     return installed;
   } catch (e) {
     if (spinnerActive) {
-      s.stop("Failed to scaffold project files");
+      s?.stop("Failed to scaffold project files");
     }
     const message = e instanceof Error ? e.message : String(e);
     p.log.error(`Failed to scaffold ${options.template}: ${message}\n`);
-    p.cancel("Exiting...");
     throw e;
-  } finally {
-    chdir(prevCwd);
   }
 }
 
-async function promptPackageInstallation(options: Options, pkg: PackageJSON): Promise<boolean> {
+function formatDeps(deps: Record<string, string>): string {
+  return Object.entries(deps)
+    .map(([name, version]) => `${pc.bold(name)}@${pc.blue(version)}`)
+    .join("\n");
+}
+
+function logInstalledDeps(pkg: PackageJSON): void {
+  if (env.quiet) return;
+  if (pkg.dependencies && Object.keys(pkg.dependencies).length > 0) {
+    p.note(formatDeps(pkg.dependencies), "Dependencies");
+  }
+  if (pkg.devDependencies && Object.keys(pkg.devDependencies).length > 0) {
+    p.note(formatDeps(pkg.devDependencies), "Dev Dependencies");
+  }
+  p.log.info("Dependencies installed successfully.");
+}
+
+async function runPackageInstall(
+  cwd: string,
+  options: Options,
+  pkg: PackageJSON,
+): Promise<boolean> {
+  const prevCwd = process.cwd();
+  try {
+    if (!env.quiet) p.log.info(`Installing dependencies with ${options.packageManager}...`);
+    const isOnline = await getOnline();
+    chdir(cwd);
+    try {
+      await installPackages(options.packageManager, isOnline);
+    } finally {
+      chdir(prevCwd);
+    }
+    logInstalledDeps(pkg);
+    return true;
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    p.log.error(`Failed to install dependencies: ${message}`);
+    return false;
+  }
+}
+
+async function promptPackageInstallation(
+  cwd: string,
+  options: Options,
+  pkg: PackageJSON,
+): Promise<boolean | undefined> {
   if (!options.install) return false;
 
-  const shouldInstall = options.yes
+  const nonInteractive = Boolean(options.yes || options.nonInteractive);
+  const shouldInstall = nonInteractive
     ? true
     : await p.confirm({
         message: `Install dependencies using ${options.packageManager}?`,
@@ -319,38 +473,15 @@ async function promptPackageInstallation(options: Options, pkg: PackageJSON): Pr
 
   if (p.isCancel(shouldInstall)) {
     p.cancel("Operation cancelled.");
-    process.exit(0);
+    return undefined;
   }
 
   if (!shouldInstall) {
-    p.log.info(`Skipping install. You can run '${options.packageManager} install' later.`);
+    if (!env.quiet) {
+      p.log.info(`Skipping install. You can run '${options.packageManager} install' later.`);
+    }
     return false;
   }
 
-  try {
-    p.log.info(`Installing dependencies with ${options.packageManager}...`);
-
-    const isOnline = await getOnline();
-    await installPackages(options.packageManager, isOnline);
-
-    const formatDeps = (deps: Record<string, string>) => {
-      return Object.entries(deps)
-        .map(([name, version]) => `${pc.bold(name)}@${pc.blue(version)}`)
-        .join("\n");
-    };
-
-    if (pkg.dependencies && Object.keys(pkg.dependencies).length > 0) {
-      p.note(formatDeps(pkg.dependencies), "Dependencies");
-    }
-    if (pkg.devDependencies && Object.keys(pkg.devDependencies).length > 0) {
-      p.note(formatDeps(pkg.devDependencies), "Dev Dependencies");
-    }
-
-    p.log.info("Dependencies installed successfully.");
-    return true;
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    p.log.error(`Failed to install dependencies: ${message}`);
-    return false;
-  }
+  return await runPackageInstall(cwd, options, pkg);
 }

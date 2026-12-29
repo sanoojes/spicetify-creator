@@ -7,6 +7,10 @@ import {
   renderSchemeCss,
 } from "@/utils/colorIni";
 
+function parseFixture(source: string) {
+  return parseColorIni(source, "/repo/src/color.ini");
+}
+
 describe("utils/colorIni", () => {
   it("normalizes 3, 4, 6, and 8-digit hex colors with or without #", () => {
     expect(normalizeHexColor("#f0a")).toEqual({ hex: "ff00aa", rgb: [255, 0, 170] });
@@ -18,7 +22,7 @@ describe("utils/colorIni", () => {
   });
 
   it("parses multi-scheme color.ini files, strips comments, skips xrdb, and renders CSS vars", () => {
-    const raw = `
+    const result = parseFixture(`
 ; Full line comment
 # Hash comment
 
@@ -31,9 +35,8 @@ xrdb_ignored = \${xrdb:color0}
 [Light]
 text = 000000
 main = ffffff
-`;
+`);
 
-    const result = parseColorIni(raw, "/repo/src/color.ini");
     expect(result.ok).toBe(true);
     expect(result.errors).toEqual([]);
     expect(result.warnings).toHaveLength(1);
@@ -58,34 +61,35 @@ main = ffffff
   });
 
   it("collects exact line and column errors for malformed INI syntax and invalid colors", () => {
-    const badIni = `
+    const result = parseFixture(`
 orphan = 123456
 [Unclosed
+[   ]
 [Valid]
 = 111111
 bad$key = 111111
 empty_val =
 bad_hex = 12G
 no_equals_here
-`;
+`);
 
-    const result = parseColorIni(badIni, "/repo/src/color.ini");
     expect(result.ok).toBe(false);
     expect(result.errors.map((e) => ({ line: e.line, msg: e.message }))).toEqual([
       { line: 2, msg: 'Color key "orphan" appears outside of any [SchemeName] section.' },
       { line: 3, msg: 'Invalid section header "[Unclosed". Expected "[SchemeName]".' },
-      { line: 5, msg: 'Missing color key before "=".' },
+      { line: 4, msg: 'Invalid section header "[   ]". Expected "[SchemeName]".' },
+      { line: 6, msg: 'Missing color key before "=".' },
       {
-        line: 6,
+        line: 7,
         msg: 'Invalid color key "bad$key". Keys may only contain letters, digits, "-" and "_".',
       },
-      { line: 7, msg: 'Missing hex color value for "empty_val".' },
+      { line: 8, msg: 'Missing hex color value for "empty_val".' },
       {
-        line: 8,
+        line: 9,
         msg: 'Key "bad_hex": Invalid hex color "12G". Expected 3, 4, 6, or 8 hex digits (optionally prefixed with #).',
       },
       {
-        line: 9,
+        line: 10,
         msg: 'Unexpected line "no_equals_here". Expected "key = value" or a "[SchemeName]" header.',
       },
     ]);
@@ -95,14 +99,8 @@ no_equals_here
   });
 
   it("handles prototype-named sections safely and reports empty-section warning on header line", () => {
-    const raw = `
-[constructor]
-text = FFFFFF
+    const result = parseFixture("\n[constructor]\ntext = FFFFFF\n\n[__proto__]\n");
 
-[__proto__]
-`;
-
-    const result = parseColorIni(raw, "/repo/src/color.ini");
     expect(result.ok).toBe(true);
     expect(result.errors).toEqual([]);
     expect(result.schemes["constructor" as string]?.text).toBe("ffffff");
@@ -111,5 +109,14 @@ text = FFFFFF
       line: 5,
       message: 'Color scheme "[__proto__]" defines no color keys.',
     });
+  });
+
+  it("rejects very long whitespace-heavy section headers in linear time", () => {
+    const start = performance.now();
+    const result = parseFixture(`[${" ".repeat(50_000)}text = FFFFFF`);
+    const elapsedMs = performance.now() - start;
+
+    expect(result.ok).toBe(false);
+    expect(elapsedMs).toBeLessThan(200);
   });
 });

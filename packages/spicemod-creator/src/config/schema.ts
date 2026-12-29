@@ -3,6 +3,7 @@ import type { ExternalEsConfig } from "vite-plugin-external";
 
 import { CUSTOM_APP_NAME_LOCALES } from "@/constants";
 import { MarketplaceOptionsSchema, type MarketplacePluginOptions } from "@/marketplace/schema";
+import { urlSlugify, varSlugify } from "@/utils/common";
 
 export type SpicetifyExternalValue = string | ExternalEsConfig;
 export type SpicetifyExternals = Record<string, SpicetifyExternalValue>;
@@ -13,13 +14,40 @@ export type SpicetifyType = (typeof spicetifyTypes)[number];
 const outputFormats = ["esm", "cjs"] as const;
 export type SpicetifyOutputFormat = (typeof outputFormats)[number];
 
+// eslint-disable-next-line no-control-regex
+const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/;
+
 const ServerConfigSchema = v.object({
-  port: v.optional(v.number()),
+  port: v.optional(
+    v.pipe(
+      v.number(),
+      v.check(
+        (n) => Number.isInteger(n) && n >= 1 && n <= 65535,
+        "Port must be an integer between 1 and 65535.",
+      ),
+    ),
+  ),
 });
 
 type SpicetifyServerConfig = v.InferOutput<typeof ServerConfigSchema>;
 
-const NonEmptyStringSchema = v.pipe(v.string(), v.minLength(1));
+const NonEmptyStringSchema = v.pipe(v.string(), v.trim(), v.minLength(1));
+
+const SlugifiableNameSchema = v.pipe(
+  NonEmptyStringSchema,
+  v.check(
+    (val) => urlSlugify(val).length > 0 && varSlugify(val).length > 0,
+    "Name must contain at least one ASCII letter or digit so a valid slug/identifier can be generated.",
+  ),
+);
+
+const ColorSchemeSchema = v.pipe(
+  NonEmptyStringSchema,
+  v.check(
+    (val) => !val.startsWith("-") && !CONTROL_CHAR_RE.test(val),
+    'colorScheme must not start with "-" or contain control characters.',
+  ),
+);
 
 const EntryFileSchema = NonEmptyStringSchema;
 
@@ -29,40 +57,41 @@ const ThemeEntrySchema = v.object({
 });
 
 const CustomAppEntrySchema = v.object({
-  extension: v.optional(EntryFileSchema),
+  extension: v.optional(v.union([EntryFileSchema, v.array(EntryFileSchema)])),
+  subfiles: v.optional(v.array(EntryFileSchema)),
   app: EntryFileSchema,
 });
 
 const LocaleNameSchema = v.intersect([
   v.object({
-    en: NonEmptyStringSchema,
+    en: SlugifiableNameSchema,
   }),
   v.record(v.picklist(CUSTOM_APP_NAME_LOCALES), v.string()),
 ]);
 
 const ExtensionSchema = v.object({
   type: v.literal("extension"),
-  name: NonEmptyStringSchema,
+  name: SlugifiableNameSchema,
   entry: EntryFileSchema,
 });
 
 const ThemeSchema = v.object({
   type: v.literal("theme"),
-  name: NonEmptyStringSchema,
+  name: SlugifiableNameSchema,
   entry: ThemeEntrySchema,
   schemes: v.optional(EntryFileSchema),
-  colorScheme: v.optional(NonEmptyStringSchema),
+  colorScheme: v.optional(ColorSchemeSchema),
 });
 
 const CustomAppSchema = v.object({
   type: v.literal("custom-app"),
   name: v.union(
-    [NonEmptyStringSchema, LocaleNameSchema],
-    "Name must be a string or a translations object containing the required 'en' locale.",
+    [SlugifiableNameSchema, LocaleNameSchema],
+    "Name must be a string containing at least one ASCII letter or digit, or a translations object with a valid 'en' locale.",
   ),
   icon: v.object({
     default: NonEmptyStringSchema,
-    active: v.optional(v.string()),
+    active: v.optional(NonEmptyStringSchema),
   }),
   entry: CustomAppEntrySchema,
 });
@@ -70,7 +99,7 @@ const CustomAppSchema = v.object({
 const TypeSpecificSchema = v.variant("type", [ExtensionSchema, ThemeSchema, CustomAppSchema]);
 
 const CommonSchema = v.object({
-  outDir: v.optional(v.string()),
+  outDir: v.optional(NonEmptyStringSchema),
   format: v.picklist(outputFormats),
   react: v.boolean(),
   externals: v.record(
@@ -99,7 +128,10 @@ export type SpicetifyPluginOptions = {
   name?:
     | string
     | ({ en: string } & Partial<Record<(typeof CUSTOM_APP_NAME_LOCALES)[number], string>>);
-  entry?: string | { js: string; css: string } | { extension?: string; app: string };
+  entry?:
+    | string
+    | { js: string; css: string }
+    | { extension?: string | string[]; subfiles?: string[]; app: string };
   outDir?: string;
   format?: SpicetifyOutputFormat;
   icon?: { default: string; active?: string };

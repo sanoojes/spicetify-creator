@@ -6,7 +6,7 @@ let cleanup;
 
 function main() {
   const container = document.createElement("div");
-  container.id = "spicetify-onboarding-root";
+  container.dataset.scOnboarding = "{{project-name}}";
   document.body.appendChild(container);
 
   const root = createRoot(container);

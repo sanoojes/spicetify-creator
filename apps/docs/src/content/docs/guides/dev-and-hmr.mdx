@@ -23,7 +23,9 @@ When `type: "theme"` runs in `vite dev`, `@spicemod/creator` serves a dev-only v
 
 ## Multiple Projects
 
-Because `strictPort` is `false`, running a second `vite dev` binds the next free port (such as `54322`) and suffixes the helper (`sc-<appname>-54322.js` or `<slug>-54322`) to avoid collisions. The port suffix is omitted on the default port (`54321`).
+Because `strictPort` is `false`, running a second `vite dev` for an **extension** or **custom app** binds the next free port (such as `54322`) and suffixes the helper (`sc-<appname>-54322.js` or `<slug>-54322`) to avoid collisions. The port suffix is omitted on the default port (`54321`).
+
+For **themes**, only one dev server can run at a time because Spicetify can only apply a single `current_theme`. Starting a second theme dev server fails with an error showing the active theme, PID, and port until the first server stops (stale locks from crashed processes are cleaned up automatically). You can still run one theme alongside multiple extensions and custom apps.
 
 ## Manual Cleanup
 

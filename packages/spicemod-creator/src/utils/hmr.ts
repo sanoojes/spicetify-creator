@@ -1,11 +1,14 @@
 import { randomBytes } from "node:crypto";
 import {
+  closeSync,
   existsSync,
   lstatSync,
+  openSync,
   readdirSync,
   readFileSync,
   renameSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { dirname, relative, resolve } from "node:path";
@@ -53,6 +56,51 @@ export const HMR_MARKER_FILE = ".sc-hmr-loader";
 const HMR_BACKUP_DIR_NAME = ".sc-hmr-backups";
 const HMR_THEME_BACKUP_DIR_NAME = ".sc-hmr-theme-backups";
 const HMR_BACKUP_META_FILE = "metadata.json";
+const HMR_THEME_LOCK_FILE = "active-theme.lock";
+const LOCK_PENDING_GRACE_MS = 5000;
+
+const ThemeDevLockSchema = v.object({
+  themeId: v.pipe(v.string(), v.minLength(1)),
+  port: v.pipe(v.number(), v.integer()),
+  pid: v.pipe(v.number(), v.integer(), v.minValue(1)),
+  token: v.pipe(v.string(), v.minLength(1)),
+  root: v.string(),
+  startedAt: v.string(),
+});
+
+const ThemeMarkerSchema = v.object({
+  themeId: v.pipe(v.string(), v.minLength(1)),
+  port: v.pipe(v.number(), v.integer()),
+  pid: v.optional(v.pipe(v.number(), v.integer(), v.minValue(1))),
+  root: v.optional(v.string()),
+  token: v.optional(v.string()),
+});
+
+type ThemeDevLock = v.InferOutput<typeof ThemeDevLockSchema>;
+
+/**
+ * Thrown when starting a theme dev server while another theme dev server is already active.
+ * Spicetify can only apply one `current_theme` at a time.
+ */
+export class ThemeDevConflictError extends Error {
+  readonly code = "THEME_DEV_ACTIVE";
+  readonly activeThemeId: string;
+  readonly activePid: number;
+  readonly activePort: number;
+  readonly activeRoot?: string;
+
+  constructor(active: { themeId: string; pid: number; port: number; root?: string }) {
+    const location = active.root ? `, ${active.root}` : "";
+    super(
+      `Another theme dev server is already running ("${active.themeId}", PID ${active.pid}, port ${active.port}${location}). Only one theme can be applied to Spicetify at a time. Stop the other theme dev server before starting a new one (extensions and custom apps support multiple dev servers concurrently).`,
+    );
+    this.name = "ThemeDevConflictError";
+    this.activeThemeId = active.themeId;
+    this.activePid = active.pid;
+    this.activePort = active.port;
+    this.activeRoot = active.root;
+  }
+}
 
 const CustomAppBackupMetaSchema = v.object({
   customAppId: v.pipe(v.string(), v.minLength(1)),
@@ -103,6 +151,7 @@ type ThemeHmrPayload = {
   id: string;
   port: number;
   token: string;
+  root: string;
   themeJsCode: string;
   userCssCode: string;
   colorIniCode: string;
@@ -269,6 +318,150 @@ function readIconSafe(iconPath: string, label: string): string {
 
 function getBackupDir(baseDir: string, backupDirName: string, id: string): string {
   return assertSafeChildDir(resolve(dirname(baseDir), backupDirName), id);
+}
+
+function getThemeDevLockPath(themesDir: string): string {
+  return resolve(dirname(themesDir), HMR_THEME_BACKUP_DIR_NAME, HMR_THEME_LOCK_FILE);
+}
+
+function isProcessAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    // EPERM indicates the process exists but belongs to another user.
+    return (err as NodeJS.ErrnoException)?.code === "EPERM";
+  }
+}
+
+function readJsonValidated<T>(
+  filePath: string,
+  schema: v.GenericSchema<unknown, T>,
+): T | undefined {
+  if (!existsSync(filePath)) return undefined;
+  try {
+    const parsed = JSON.parse(readFileSync(filePath, "utf8")) as unknown;
+    const checked = v.safeParse(schema, parsed);
+    return checked.success ? checked.output : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function releaseThemeDevLock(themesDir: string, token?: string): void {
+  const lockPath = getThemeDevLockPath(themesDir);
+  if (!existsSync(lockPath)) return;
+  if (token) {
+    const current = readJsonValidated<ThemeDevLock>(lockPath, ThemeDevLockSchema);
+    if (current && current.token !== token) {
+      return;
+    }
+  }
+  rmSync(lockPath, { force: true });
+}
+
+function releaseThemeDevLockForTheme(themesDir: string, themeId: string): void {
+  const lockPath = getThemeDevLockPath(themesDir);
+  if (!existsSync(lockPath)) return;
+  const current = readJsonValidated<ThemeDevLock>(lockPath, ThemeDevLockSchema);
+  if (!current || current.themeId === themeId) {
+    rmSync(lockPath, { force: true });
+  }
+}
+
+function assertNoActiveLegacyThemeMarker(themesDir: string, currentThemeId: string): void {
+  if (!existsSync(themesDir)) return;
+  for (const entry of readdirSync(themesDir, { withFileTypes: true })) {
+    if (!entry.isDirectory() || entry.name === currentThemeId) continue;
+    const markerPath = resolve(themesDir, entry.name, HMR_MARKER_FILE);
+    const marker = readJsonValidated(markerPath, ThemeMarkerSchema);
+    if (!marker?.pid) continue;
+    if (isProcessAlive(marker.pid)) {
+      throw new ThemeDevConflictError({
+        themeId: marker.themeId,
+        pid: marker.pid,
+        port: marker.port,
+        root: marker.root,
+      });
+    }
+  }
+}
+
+function handleExistingThemeDevLock(
+  lockPath: string,
+  themesDir: string,
+  nextLock: ThemeDevLock,
+  verbose?: boolean,
+): "refresh" | "retry" {
+  const existing = readJsonValidated<ThemeDevLock>(lockPath, ThemeDevLockSchema);
+  if (!existing) {
+    const stat = statSync(lockPath, { throwIfNoEntry: false });
+    if (stat && stat.size === 0 && Date.now() - stat.mtimeMs < LOCK_PENDING_GRACE_MS) {
+      throw new ThemeDevConflictError({
+        themeId: "unknown",
+        pid: process.pid,
+        port: nextLock.port,
+      });
+    }
+    rmSync(lockPath, { force: true });
+    return "retry";
+  }
+
+  if (existing.pid === process.pid && existing.token === nextLock.token) {
+    return "refresh";
+  }
+
+  if (isProcessAlive(existing.pid)) {
+    throw new ThemeDevConflictError(existing);
+  }
+
+  logger.warn(
+    `Removing stale theme dev lock from exited process (PID ${existing.pid}, theme "${existing.themeId}").`,
+  );
+  rmSync(lockPath, { force: true });
+  if (existing.themeId !== nextLock.themeId) {
+    cleanupHmrTheme(existing.themeId, {
+      apply: false,
+      restoreConfig: true,
+      verbose,
+    });
+  }
+  return "retry";
+}
+
+function acquireThemeDevLock(themesDir: string, nextLock: ThemeDevLock, verbose?: boolean): void {
+  const lockPath = getThemeDevLockPath(themesDir);
+  mkdirp(dirname(lockPath));
+  assertNoActiveLegacyThemeMarker(themesDir, nextLock.themeId);
+
+  const serialized = JSON.stringify(nextLock, null, 2);
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    let fd: number | undefined;
+    try {
+      fd = openSync(lockPath, "wx");
+      writeFileSync(fd, serialized);
+      return;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code !== "EEXIST") {
+        throw err;
+      }
+      const action = handleExistingThemeDevLock(lockPath, themesDir, nextLock, verbose);
+      if (action === "refresh") {
+        writeFileSync(lockPath, serialized);
+        return;
+      }
+    } finally {
+      if (fd !== undefined) {
+        closeSync(fd);
+      }
+    }
+  }
+
+  const remaining = readJsonValidated<ThemeDevLock>(lockPath, ThemeDevLockSchema);
+  throw new ThemeDevConflictError(
+    remaining ?? { themeId: "unknown", pid: process.pid, port: nextLock.port },
+  );
 }
 
 function backupExistingHmrDir<T extends object>(destDir: string, backupDir: string, meta: T): void {
@@ -438,6 +631,7 @@ export function cleanupHmrTheme(
     backupDir,
     ThemeBackupMetaSchema,
   );
+  releaseThemeDevLockForTheme(themesDir, themeId);
   if (!hadArtifact) {
     return;
   }
@@ -601,6 +795,7 @@ function buildThemePayload(
     id,
     port,
     token,
+    root,
     themeJsCode,
     userCssCode,
     colorIniCode,
@@ -677,6 +872,9 @@ async function runHmrApply(
     injected = true;
     logger.debug(pc.green(`${CHECK} Live reload ${label} injected successfully.`));
   } catch (err) {
+    if (err instanceof ThemeDevConflictError) {
+      throw err;
+    }
     cleanup({ apply: false });
     if ((err as NodeJS.ErrnoException)?.code === "ENOENT") {
       logger.warn(
@@ -798,16 +996,31 @@ function applyCustomAppPayload(
 }
 
 function applyThemePayload(payload: ThemeHmrPayload & { verbose?: boolean }): Promise<HmrSession> {
+  let lockThemesDir: string | undefined;
   return runHmrApply(
     payload,
     "theme",
     async (markDirty) => {
+      const themesDir = getThemesDir(payload.verbose);
+      acquireThemeDevLock(
+        themesDir,
+        {
+          themeId: payload.id,
+          port: payload.port,
+          pid: process.pid,
+          token: payload.token,
+          root: payload.root,
+          startedAt: new Date().toISOString(),
+        },
+        payload.verbose,
+      );
+      lockThemesDir = themesDir;
+      markDirty();
+
       const spiceConfig = await getSpicetifyConfig(payload.verbose);
       warnIfDevToolsDisabled(spiceConfig);
-      const themesDir = getThemesDir(payload.verbose);
       const destDir = assertSafeChildDir(themesDir, payload.id);
 
-      markDirty();
       backupExistingHmrDir<ThemeBackupMeta>(
         destDir,
         getBackupDir(themesDir, HMR_THEME_BACKUP_DIR_NAME, payload.id),
@@ -826,14 +1039,32 @@ function applyThemePayload(payload: ThemeHmrPayload & { verbose?: boolean }): Pr
         writeFileSync(resolve(stageDir, "color.ini"), payload.colorIniCode);
         writeFileSync(
           resolve(stageDir, HMR_MARKER_FILE),
-          JSON.stringify({ themeId: payload.id, port: payload.port }, null, 2),
+          JSON.stringify(
+            {
+              themeId: payload.id,
+              port: payload.port,
+              pid: process.pid,
+              root: payload.root,
+              token: payload.token,
+            },
+            null,
+            2,
+          ),
         );
       });
 
       applyThemeSpicetifyConfig(payload.id, payload.colorScheme, spiceConfig, payload.verbose);
       runSpiceChecked(["apply"], payload.verbose);
     },
-    ({ apply }) => cleanupHmrTheme(payload.id, { apply, verbose: payload.verbose }),
+    ({ apply }) => {
+      try {
+        cleanupHmrTheme(payload.id, { apply, verbose: payload.verbose });
+      } finally {
+        if (lockThemesDir) {
+          releaseThemeDevLock(lockThemesDir, payload.token);
+        }
+      }
+    },
   );
 }
 

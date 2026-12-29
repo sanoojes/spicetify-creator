@@ -96,6 +96,7 @@ import {
   injectHMRExtension,
   injectHMRTheme,
   reconcileHmrInjection,
+  ThemeDevConflictError,
 } from "@/utils/hmr";
 import { HMR_LOADER_MARKER } from "@/utils/path";
 
@@ -464,7 +465,20 @@ describe("utils/hmr", () => {
     expect(spiceState.currentTheme).toBe("my-theme");
     expect(spiceState.colorScheme).toBe("");
 
-    // Simulate second start after crash (marker present -> keep original production backup)
+    // Simulate crash leaving marker and stale lock from a dead process (keep original production backup)
+    const lockPath = join(spiceState.userdataDir, ".sc-hmr-theme-backups", "active-theme.lock");
+    writeFileSync(
+      lockPath,
+      JSON.stringify({
+        themeId: "my-theme",
+        port: 54321,
+        pid: 999999,
+        token: "dead-token",
+        root: projectRoot,
+        startedAt: new Date().toISOString(),
+      }),
+    );
+
     const cleanup2 = await injectHMRTheme("http://localhost:54321", config, 54321, projectRoot);
     cleanup2();
     cleanup1();
@@ -628,5 +642,210 @@ describe("utils/hmr", () => {
     expect(() => cleanupHmrExtension("../evil.js", { apply: false })).toThrow(
       /Invalid directory name/,
     );
+  });
+
+  it("allows only one theme dev session at a time while permitting multiple extensions and custom apps", async () => {
+    const themeA = createThemeTestFixture("sc-theme-a-");
+    themeA.config.name = "Theme A";
+    const themeB = createThemeTestFixture("sc-theme-b-");
+    themeB.config.name = "Theme B";
+    const appA = createCustomAppTestFixture("sc-app-a-");
+    appA.config.name = "App A";
+    const appB = createCustomAppTestFixture("sc-app-b-");
+    appB.config.name = "App B";
+
+    const extARoot = makeTempDir("sc-ext-a-");
+    mkdirSync(join(extARoot, "src"), { recursive: true });
+    writeFileSync(join(extARoot, "src/app.ts"), "console.log('a');");
+    const extAConfig: ResolvedSpicetifyConfig = {
+      type: "extension",
+      name: "ext-a",
+      format: "esm",
+      entry: join(extARoot, "src/app.ts"),
+      react: false,
+      externals: {},
+      copy: true,
+      apply: false,
+      serverConfig: {},
+    };
+
+    const extBRoot = makeTempDir("sc-ext-b-");
+    mkdirSync(join(extBRoot, "src"), { recursive: true });
+    writeFileSync(join(extBRoot, "src/app.ts"), "console.log('b');");
+    const extBConfig: ResolvedSpicetifyConfig = {
+      type: "extension",
+      name: "ext-b",
+      format: "esm",
+      entry: join(extBRoot, "src/app.ts"),
+      react: false,
+      externals: {},
+      copy: true,
+      apply: false,
+      serverConfig: {},
+    };
+
+    spiceState.currentTheme = "Comfy";
+
+    const cleanupThemeA = await injectHMRTheme(
+      "http://localhost:54321",
+      themeA.config,
+      54321,
+      themeA.projectRoot,
+    );
+
+    // Concurrent extensions and custom apps succeed alongside the active theme
+    const cleanupExtA = await injectHMRExtension(
+      "http://localhost:54322",
+      extAConfig,
+      54322,
+      extARoot,
+    );
+    const cleanupExtB = await injectHMRExtension(
+      "http://localhost:54323",
+      extBConfig,
+      54323,
+      extBRoot,
+    );
+    const cleanupAppA = await injectHMRCustomApp(
+      "http://localhost:54324",
+      appA.config,
+      54324,
+      appA.projectRoot,
+    );
+    const cleanupAppB = await injectHMRCustomApp(
+      "http://localhost:54325",
+      appB.config,
+      54325,
+      appB.projectRoot,
+    );
+
+    expect(spiceState.extensions.toSorted()).toEqual(["sc-ext-a-54322.js", "sc-ext-b-54323.js"]);
+    expect(spiceState.customApps.toSorted()).toEqual(["app-a-54324", "app-b-54325"]);
+
+    // Starting a second theme (different or same) must fail without touching theme A
+    await expect(
+      injectHMRTheme("http://localhost:54326", themeB.config, 54326, themeB.projectRoot),
+    ).rejects.toThrow(ThemeDevConflictError);
+    await expect(
+      injectHMRTheme("http://localhost:54327", themeA.config, 54327, themeA.projectRoot),
+    ).rejects.toThrow(ThemeDevConflictError);
+
+    expect(spiceState.currentTheme).toBe("theme-a");
+    expect(existsSync(join(spiceState.userdataDir, "Themes", "theme-a"))).toBe(true);
+    expect(existsSync(join(spiceState.userdataDir, "Themes", "theme-b-54326"))).toBe(false);
+
+    cleanupAppB();
+    cleanupAppA();
+    cleanupExtB();
+    cleanupExtA();
+    cleanupThemeA();
+    expect(spiceState.currentTheme).toBe("Comfy");
+
+    // Once the first theme stops, starting theme B succeeds
+    const cleanupThemeB = await injectHMRTheme(
+      "http://localhost:54326",
+      themeB.config,
+      54326,
+      themeB.projectRoot,
+    );
+    expect(spiceState.currentTheme).toBe("theme-b-54326");
+    cleanupThemeB();
+    expect(spiceState.currentTheme).toBe("Comfy");
+  });
+
+  it("cleans up a stale lock from a dead process and blocks a live legacy marker without lock", async () => {
+    const themeA = createThemeTestFixture("sc-theme-stale-a-");
+    themeA.config.name = "Stale Theme";
+    const themeB = createThemeTestFixture("sc-theme-stale-b-");
+    themeB.config.name = "Fresh Theme";
+
+    const staleDir = join(spiceState.userdataDir, "Themes", "stale-theme");
+    const backupDir = join(spiceState.userdataDir, ".sc-hmr-theme-backups", "stale-theme");
+    const lockPath = join(spiceState.userdataDir, ".sc-hmr-theme-backups", "active-theme.lock");
+    mkdirSync(staleDir, { recursive: true });
+    mkdirSync(backupDir, { recursive: true });
+    writeFileSync(
+      join(staleDir, HMR_MARKER_FILE),
+      JSON.stringify({ themeId: "stale-theme", port: 54321, pid: 999999 }),
+    );
+    writeFileSync(
+      join(backupDir, "metadata.json"),
+      JSON.stringify({
+        themeId: "stale-theme",
+        hadExistingDir: false,
+        previousTheme: "Nord",
+        previousColorScheme: "",
+        previousInjectThemeJs: "1",
+        previousInjectCss: "1",
+      }),
+    );
+    writeFileSync(
+      lockPath,
+      JSON.stringify({
+        themeId: "stale-theme",
+        port: 54321,
+        pid: 999999,
+        token: "stale-token",
+        root: themeA.projectRoot,
+        startedAt: new Date().toISOString(),
+      }),
+    );
+    spiceState.currentTheme = "stale-theme";
+
+    const cleanupB = await injectHMRTheme(
+      "http://localhost:54322",
+      themeB.config,
+      54322,
+      themeB.projectRoot,
+    );
+    expect(existsSync(staleDir)).toBe(false);
+    expect(spiceState.currentTheme).toBe("fresh-theme-54322");
+    cleanupB();
+    expect(spiceState.currentTheme).toBe("Nord");
+
+    // Legacy marker with live PID (no lock file) must also block a second theme
+    const liveMarkerDir = join(spiceState.userdataDir, "Themes", "legacy-live");
+    mkdirSync(liveMarkerDir, { recursive: true });
+    writeFileSync(
+      join(liveMarkerDir, HMR_MARKER_FILE),
+      JSON.stringify({ themeId: "legacy-live", port: 54321, pid: process.pid }),
+    );
+
+    await expect(
+      injectHMRTheme("http://localhost:54323", themeB.config, 54323, themeB.projectRoot),
+    ).rejects.toThrow(ThemeDevConflictError);
+  });
+
+  it("refreshes the active theme lock when restarting with updated config and same token", async () => {
+    const { projectRoot, config } = createThemeTestFixture("sc-theme-refresh-", {
+      colorScheme: "Base",
+    });
+    spiceState.currentTheme = "Sleek";
+
+    const session1 = await reconcileHmrInjection(
+      "http://localhost:54321",
+      config,
+      54321,
+      projectRoot,
+    );
+    expect(spiceState.colorScheme).toBe("Base");
+
+    deferHmrRestart(projectRoot, session1);
+    const updatedConfig: ResolvedSpicetifyConfig = {
+      ...(config as Extract<ResolvedSpicetifyConfig, { type: "theme" }>),
+      colorScheme: "Dark",
+    };
+    const session2 = await reconcileHmrInjection(
+      "http://localhost:54321",
+      updatedConfig,
+      54321,
+      projectRoot,
+    );
+    expect(session2.token).toBe(session1.token);
+    expect(spiceState.currentTheme).toBe("my-theme");
+    expect(spiceState.colorScheme).toBe("Dark");
+
+    session2.cleanup();
+    expect(spiceState.currentTheme).toBe("Sleek");
   });
 });

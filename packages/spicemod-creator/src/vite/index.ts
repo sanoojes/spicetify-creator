@@ -36,6 +36,7 @@ import {
   flushPendingHmrRestart,
   getPendingHmrToken,
   reconcileHmrInjection,
+  ThemeDevConflictError,
   type HmrSession,
 } from "@/utils/hmr";
 import { normalizePosix } from "@/utils/path";
@@ -800,6 +801,13 @@ export function spicetify(options: SpicetifyPluginOptions = {}): PluginOption[] 
         void onListening().catch((err) => {
           const message = err instanceof Error ? err.message : String(err);
           viteResolvedConfig?.logger.error(`[spicetify] HMR setup failed: ${message}`);
+          if (err instanceof ThemeDevConflictError && !state.closed) {
+            state.closed = true;
+            detachSignals(state);
+            void server.close().finally(() => {
+              process.exitCode = 1;
+            });
+          }
         });
       });
     },

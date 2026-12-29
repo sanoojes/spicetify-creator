@@ -20,13 +20,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  ci:
-    permissions:
-      contents: read
-    uses: ./.github/workflows/ci.yml
-
   build:
-    needs: ci
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

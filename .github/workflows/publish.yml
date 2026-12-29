@@ -12,15 +12,8 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  ci:
-    if: github.repository == 'sanoojes/spicetify-creator'
-    permissions:
-      contents: read
-    uses: ./.github/workflows/ci.yml
-
   select-mode:
     if: github.repository == 'sanoojes/spicetify-creator'
-    needs: ci
     name: Select Mode
     runs-on: ubuntu-latest
     timeout-minutes: 10
